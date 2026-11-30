@@ -1,5 +1,6 @@
 #include "mouse_controller.h"
 #include "../mac_injected_event.h"
+#include "scroll_wheel_event.h"
 
 #include <remote_action.h>
 
@@ -230,12 +231,12 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       SetClickState(mouse_event, click_state);
       break;
     case MouseFlag::wheel_vertical:
-      mouse_event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine,
-                                                  2, remote_action.m.s, 0);
+      mouse_event = CreatePixelScrollEvent(ScrollWheelAxis::vertical,
+                                           remote_action.m.s);
       break;
     case MouseFlag::wheel_horizontal:
-      mouse_event = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine,
-                                                  2, 0, remote_action.m.s);
+      mouse_event = CreatePixelScrollEvent(ScrollWheelAxis::horizontal,
+                                           remote_action.m.s);
       break;
     default:
       if (left_dragging_) {

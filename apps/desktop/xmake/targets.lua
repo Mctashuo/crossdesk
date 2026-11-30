@@ -169,6 +169,15 @@ function setup_targets()
         add_includedirs("apps/desktop/src/platform/macos/input")
         add_files("apps/desktop/tests/macos_keyboard_modifier_state_test.cpp")
 
+    target("macos_scroll_wheel_delta_test")
+        set_kind("binary")
+        set_default(false)
+        add_includedirs("apps/desktop/src/platform/macos/input/mouse")
+        add_files("apps/desktop/tests/macos_scroll_wheel_delta_test.cpp")
+        if is_os("macosx") then
+            add_frameworks("CoreGraphics", "CoreFoundation")
+        end
+
     if is_os("macosx") then
         target("macos_keyboard_capturer_test")
             set_kind("binary")
