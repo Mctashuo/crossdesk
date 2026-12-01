@@ -372,6 +372,11 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
 
   if (props) {
     runtime->is_client_mode_ = true;
+#ifdef __APPLE__
+    if (!disconnected && status != MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+        props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
+      props->ResetMicrophoneConnection();
+#endif
     props->connection_status_.store(status);
     if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnecting && status != MiniRtcConnectionStatus::MiniRtcConnectionGathering)
       props->connection_auth_.Complete();
@@ -424,6 +429,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         props->traversal_mode_ = MiniRtcTraversalMode::MiniRtcTraversalUnknown;
         props->enable_mouse_control_ = false;
         props->preview_subscription_supported_ = false;
+        props->ResetMicrophoneConnection();
         props->preview_resolution_supported_ = false;
         props->preview_fps15_supported_ = false;
         props->high_frame_rate_supported_ = false;
@@ -660,6 +666,12 @@ std::string GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.display_resolutions = QueryHostDisplayResolutions();
   action.preferred_display_resolutions = preferences;
   action.i.supports_video_settings = true;
+#ifdef __APPLE__
+  // Only macOS hosts provide CrossDesk Microphone. The version tells controllers the
+  // feature exists even while the host has not allowed it.
+  action.i.supports_microphone = MicrophoneRedirectAllowed();
+  action.i.microphone_version = 1;
+#endif
   action.i.supports_high_frame_rate = ScreenCapturer::kSupportsHighFrameRate;
   action.i.supports_video_codec_status = true;
   action.i.supports_text_input = devices_.SupportsTextInput();

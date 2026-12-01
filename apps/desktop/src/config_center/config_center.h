@@ -73,6 +73,13 @@ class ConfigCenter {
   int SetDaemon(bool enable_daemon);
   int SetPrivacyScreen(bool enable_privacy_screen);
   int SetPrivacyLocalUnlock(bool allowed);
+  int SetMicrophoneRedirectAllowed(bool allowed);
+  bool MicrophoneRedirectAllowed() const { return microphone_redirect_allowed_.load(); }
+#ifdef __APPLE__
+  bool MicrophonePlaybackViaSdl() const { return microphone_playback_via_sdl_; }
+  bool MicrophoneFirstUseHintShown() const { return microphone_first_use_hint_shown_; }
+  int MarkMicrophoneFirstUseHintShown();
+#endif
   int SetPrivacyBlackScreen(bool enabled);
 #ifdef __APPLE__
   int SetAutoVirtualDisplay(bool enabled);
@@ -162,6 +169,11 @@ class ConfigCenter {
   bool enable_daemon_ = false;
   std::atomic<bool> enable_privacy_screen_{true};
   std::atomic<bool> privacy_local_unlock_allowed_{true};
+  std::atomic<bool> microphone_redirect_allowed_{false};
+#ifdef __APPLE__
+  bool microphone_playback_via_sdl_ = false;
+  bool microphone_first_use_hint_shown_ = false;
+#endif
   std::atomic<bool> privacy_black_screen_{false};
 #ifdef __APPLE__
   std::atomic<bool> auto_virtual_display_{true};

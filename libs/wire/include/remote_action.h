@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <remote_cursor_shape.h>
@@ -38,6 +39,8 @@ enum ControlType {
   display_resolution = 15,
   display_resolution_status = 16,
   touch_frame = 17,
+  microphone_command = 18,
+  microphone_status = 19,
 };
 
 enum MouseFlag {
@@ -183,6 +186,8 @@ struct HostInfo {
   bool supports_file_browser;
   bool supports_file_clipboard;
   int file_clipboard_version;
+  bool supports_microphone;
+  int microphone_version;
 };
 
 struct ServiceStatus {
@@ -212,6 +217,26 @@ struct PrivacyStatus {
   // Monotonic event counter retained across status heartbeats and recovery.
   uint32_t local_unlock_revision;
 };
+
+enum class MicrophoneCommandFlag { query, enable, disable };
+enum class MicrophoneState { unsupported, driver_missing, denied, idle, starting, active, busy, failed };
+
+struct MicrophoneCommand {
+  MicrophoneCommandFlag flag;
+  uint32_t request_id;
+};
+
+struct MicrophoneStatus {
+  MicrophoneState state;
+  bool owner_is_self;
+  char owner_name[64];
+  uint32_t revision;
+  char reason[64];
+  uint32_t request_id;
+};
+
+// Truncate fixed-size wire text at a UTF-8 character boundary.
+size_t CopyWireText(char (&out)[64], std::string_view text);
 
 struct VideoSettings {
   int quality;     // 0: low, 1: medium, 2: high
@@ -247,6 +272,8 @@ struct RemoteAction {
     ServiceCommand c;
     PrivacyCommand pc;
     PrivacyStatus ps;
+    MicrophoneCommand mc;
+    MicrophoneStatus ms;
     VideoSettings vs;
     VideoCodecStatus vcs;
   };

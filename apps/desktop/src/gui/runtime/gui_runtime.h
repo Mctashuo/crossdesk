@@ -33,8 +33,10 @@
 #include "runtime/peer_transport.h"
 #include "runtime/privacy_session_policy.h"
 #include "runtime/trusted_devices.h"
+#include "virtual_microphone/microphone_host_controller.h"
 #ifdef __APPLE__
 #include "platform/macos/gui/runtime/mac_permission_migration.h"
+#include "platform/macos/gui/runtime/mac_voice_io.h"
 #endif
 #ifdef _WIN32
 #include "local_host_channel.h"
@@ -127,6 +129,53 @@ class GuiRuntime : protected gui_detail::GuiState {
   void HandleWindowsServiceIntegration();
   void ProcessAutomationRequests();
   void HandlePrivacy();
+  // UI thread changes preferences, releases the owner and sends commands.
+  // Snapshot getters may be called from any thread. On host state changes
+  // SyncIncomingControllers() consumes incoming_controllers_changed_; read
+  // CurrentMicrophoneOwner() there. Stream UI reads RemoteSession's snapshot.
+  bool MicrophoneRedirectAllowed() const;
+  bool SetMicrophoneRedirectAllowed(bool allowed);
+  std::optional<MicrophoneOwnerInfo> CurrentMicrophoneOwner() const;
+  void DisconnectMicrophoneOwner();
+  // Returns the request ID, or zero if unsupported, disconnected or send failed.
+  uint32_t SendMicrophoneCommand(RemoteSession& session, MicrophoneCommandFlag flag);
+  // Stream UI: bind the toolbar action to ToggleMicrophone. In SyncStreamWindow
+  // consume MicrophoneUiChange(last_seen) and read MicrophoneAvailable(). On the first
+  // transition to on, show the hint if requested and mark it after presentation:
+  // 在对方电脑的会议或录音软件里，把麦克风选为 CrossDesk Microphone
+  void ToggleMicrophone(RemoteSession& session);
+  bool MicrophoneAvailable(const RemoteSession& session) const;
+  bool ShouldShowMicrophoneFirstUseHint() const;
+  void MarkMicrophoneFirstUseHintShown();
+  void DeliverMicrophoneUpdate(const MicrophoneUpdate& update);
+#ifdef __APPLE__
+  struct ComponentStatus {
+    bool installed = false;
+    std::string version;
+  };
+  enum class ComponentResult { success, cancelled, in_use, in_progress, failed };
+  using ComponentCallback = std::function<void(ComponentResult, std::string)>;
+  ComponentStatus MicrophoneComponentStatus() const;
+  // Call from the UI thread. Callbacks are delivered on that thread.
+  void InstallMicrophoneComponent(ComponentCallback callback);
+  void UninstallMicrophoneComponent(ComponentCallback callback);
+  void ChangeMicrophoneComponent(bool install, ComponentCallback callback);
+  static std::pair<ComponentResult, std::string> AuthorizeComponentChange(bool install, const std::string& app);
+  void FinishMicrophoneComponentChange();
+  std::future<std::pair<ComponentResult, std::string>> microphone_component_result_;
+  ComponentCallback microphone_component_callback_;
+  void TickMicrophone();
+  void TickControllerMicrophone();
+  bool StopControllerMicrophone(RemoteSession& session, MicrophoneIssue issue = MicrophoneIssue::none,
+                                std::string detail = {});
+  void CloseVoiceIO(RemoteSession& session);
+  // UI-thread ownership includes the pending permission dialog and enable request.
+  std::shared_ptr<RemoteSession> microphone_session_;
+  std::future<bool> microphone_permission_;
+  std::unique_ptr<MacVoiceIO> voice_io_;
+  // Serialized with admission under connection_status_mutex_.
+  MicrophoneHostController microphone_;
+#endif
   void SyncPrivacyScreenSettings();
   void HandleScreenLock();
   bool IsAuthorizedController(const std::string& remote_id);
@@ -224,6 +273,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool mac_permission_migration_failed_ = false;
   bool mac_permission_dialog_dismissed_ = false;
   bool mac_permission_dialog_requested_ = false;
+  bool CheckMicrophonePermission();
+  void RequestMicrophonePermission(std::function<void(bool)> callback);
+  void OpenMicrophonePreferences();
   bool CheckScreenRecordingPermission();
   bool CheckAccessibilityPermission();
   void OpenScreenRecordingPreferences();

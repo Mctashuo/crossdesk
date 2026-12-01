@@ -290,6 +290,45 @@ void PeerEventHandler::OnReceiveDataBuffer(
     return;
   }
 
+  if (remote_action.type == ControlType::microphone_status) {
+#ifdef __APPLE__
+    if (viewer && source_id == viewer->control_data_label_) {
+      std::lock_guard lock(viewer->microphone_mutex_);
+      const auto& latest = viewer->microphone_status_;
+      if (!viewer->closing_ &&
+          viewer->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
+          (!latest || int32_t(remote_action.ms.revision - latest->revision) >= 0)) {
+        viewer->microphone_status_ = remote_action.ms;
+        viewer->controller_microphone_.Status(remote_action.ms);
+      }
+    }
+#endif
+    return;
+  }
+  if (remote_action.type == ControlType::microphone_command) {
+    if (viewer || source_id != runtime->control_data_label_ ||
+        runtime->ControllerEvents(remote_id).get() != handler ||
+        !runtime->IsAuthorizedController(remote_id)) return;
+    MicrophoneUpdate update;
+#ifdef __APPLE__
+    {
+      std::unique_lock lock(runtime->connection_status_mutex_);
+      const auto connected = runtime->connection_status_.find(remote_id);
+      if (connected == runtime->connection_status_.end() ||
+          connected->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return;
+      const auto name = runtime->connection_host_names_.find(remote_id);
+      update = runtime->microphone_.Command(remote_id,
+          name == runtime->connection_host_names_.end() ? remote_id : name->second, remote_action.mc);
+    }
+#else
+    MicrophoneStatus status{};
+    status.state = MicrophoneState::unsupported;
+    status.request_id = remote_action.mc.request_id;
+    update.notifications.emplace_back(remote_id, status);
+#endif
+    runtime->DeliverMicrophoneUpdate(update);
+    return;
+  }
   if (remote_action.type == ControlType::display_resolution_status) {
     if (auto props = runtime->FindRemoteSession(remote_id);
         props && source_id == props->control_data_label_ && !props->closing_ &&
@@ -494,6 +533,18 @@ void PeerEventHandler::OnReceiveDataBuffer(
     }
 
     if (is_client_mode) {
+#ifdef __APPLE__
+      if (props && source_id == props->control_data_label_) {
+        std::lock_guard lock(props->microphone_mutex_);
+        props->microphone_version_ = remote_action.i.microphone_version;
+        const bool supported = remote_action.i.supports_microphone &&
+                               remote_action.i.microphone_version >= 1;
+        if (supported != props->microphone_supported_) {
+          props->microphone_supported_ = supported;
+          props->controller_microphone_.CapabilityChanged(supported);
+        }
+      }
+#endif
       if (props && source_id == props->control_data_label_) {
         std::lock_guard lock(props->display_resolution_mutex_);
         props->display_resolution_.displays = std::move(remote_action.display_resolutions);

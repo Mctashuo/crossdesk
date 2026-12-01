@@ -17,10 +17,67 @@ bool Expect(bool condition, const char* message) {
   return false;
 }
 
+bool TestMicrophoneWire() {
+  using namespace crossdesk;
+  RemoteAction action{}, decoded{};
+  bool ok = true;
+  action.type = ControlType::microphone_command;
+  for (auto flag : {MicrophoneCommandFlag::query, MicrophoneCommandFlag::enable,
+                    MicrophoneCommandFlag::disable}) {
+    action.mc = {flag, UINT32_MAX};
+    ok &= Expect(decoded.from_json(action.to_json()) && decoded.mc.flag == flag &&
+                 decoded.mc.request_id == UINT32_MAX, "microphone command round trip");
+  }
+  action.mc.flag = static_cast<MicrophoneCommandFlag>(3);
+  ok &= Expect(action.to_json().empty() &&
+      !decoded.from_json(R"({"type":18,"microphone_command":{"flag":3,"request_id":1}})") &&
+      !decoded.from_json(R"({"type":18,"microphone_command":{"flag":0.5,"request_id":1}})") &&
+      !decoded.from_json(R"({"type":18,"microphone_command":{"flag":1,"request_id":-1}})"),
+      "invalid microphone command");
+  action.type = ControlType::microphone_status;
+  action.ms = {};
+  action.ms.revision = UINT32_MAX;
+  action.ms.request_id = 19;
+  action.ms.owner_is_self = true;
+  CopyWireText(action.ms.owner_name, "Laptop");
+  CopyWireText(action.ms.reason, "device");
+  for (int state = 0; state <= int(MicrophoneState::failed); ++state) {
+    action.ms.state = static_cast<MicrophoneState>(state);
+    ok &= Expect(decoded.from_json(action.to_json()) && decoded.ms.state == action.ms.state &&
+        decoded.ms.owner_is_self && std::string(decoded.ms.owner_name) == "Laptop" &&
+        std::string(decoded.ms.reason) == "device" && decoded.ms.request_id == 19 &&
+        decoded.ms.revision == UINT32_MAX, "microphone status round trip");
+  }
+  const auto status = [](int state, const std::string& text) {
+    return R"({"type":19,"microphone_status":{"state":)" + std::to_string(state) +
+        R"(,"owner_is_self":false,"revision":1,"request_id":0,"reason":")" + text +
+        R"(","owner_name":")" + text + R"("}})";
+  };
+  const std::string prefix(62, 'x');
+  ok &= Expect(decoded.from_json(status(6, prefix + "电脑")) &&
+               decoded.ms.owner_name == prefix && decoded.ms.reason == prefix,
+               "bounded UTF-8 microphone text");
+  action.ms.state = static_cast<MicrophoneState>(8);
+  ok &= Expect(action.to_json().empty() && !decoded.from_json(status(8, "")),
+               "invalid microphone state");
+  auto host = MakeHostInformation("Mac", {}, false);
+  host.i.supports_microphone = true;
+  host.i.microphone_version = 1;
+  ok &= Expect(decoded.from_json(host.to_json()) && decoded.i.supports_microphone &&
+               decoded.i.microphone_version == 1, "microphone capability round trip");
+  FreeRemoteAction(host);
+  FreeRemoteAction(decoded);
+  ok &= Expect(decoded.from_json(R"({"type":3,"host_info":{"host_name":"old","display_num":0,"displays":[]}})") &&
+               !decoded.i.supports_microphone && decoded.i.microphone_version == 0,
+               "legacy host microphone defaults");
+  FreeRemoteAction(decoded);
+  return ok;
+}
+
 }  // namespace
 
 int main() {
-  bool ok = true;
+  bool ok = TestMicrophoneWire();
 
   ok &= Expect(static_cast<int>(crossdesk::ControlType::invalid) == -1 &&
                    static_cast<int>(crossdesk::ControlType::mouse) == 0 &&
@@ -33,7 +90,9 @@ int main() {
                    static_cast<int>(crossdesk::ControlType::keyboard_state) == 7 &&
                    static_cast<int>(crossdesk::ControlType::cursor_state) == 8 &&
                    static_cast<int>(crossdesk::ControlType::privacy_command) == 9 &&
-                   static_cast<int>(crossdesk::ControlType::privacy_status) == 10,
+                   static_cast<int>(crossdesk::ControlType::privacy_status) == 10 &&
+                   static_cast<int>(crossdesk::ControlType::microphone_command) == 18 &&
+                   static_cast<int>(crossdesk::ControlType::microphone_status) == 19,
                "ControlType wire values changed");
   ok &= Expect(static_cast<int>(crossdesk::RemoteCursorShape::default_cursor) ==
                        0 &&

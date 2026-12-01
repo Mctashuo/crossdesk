@@ -13,6 +13,9 @@ void GuiRuntime::RegisterStreams(MiniRtcPeerPtr* peer, size_t displays) {
     MiniRtcAddVideoStream(peer, id.c_str());
   }
   MiniRtcAddAudioStream(peer, audio_label_.c_str());
+#ifdef __APPLE__
+  MiniRtcAddAudioStream(peer, kMicAudioStream);
+#endif
   MiniRtcAddDataStream(peer, data_label_.c_str(), false);
   for (const auto& label :
        {mouse_label_, keyboard_label_, control_data_label_, file_label_,

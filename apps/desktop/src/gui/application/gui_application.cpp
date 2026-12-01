@@ -1032,6 +1032,15 @@ void DragWindow(WindowHandle& component, int phase, float mouse_x,
 
 }  // namespace
 
+namespace {
+// Desktop localized strings use {0} for a single name placeholder.
+[[maybe_unused]] std::string FormatName(const std::string& pattern, const std::string& name) {
+  auto text = pattern;
+  if (const auto at = text.find("{0}"); at != std::string::npos) text.replace(at, 3, name);
+  return text;
+}
+}  // namespace
+
 struct GuiApplication::StreamView {
   explicit StreamView(std::shared_ptr<RemoteSession> props)
       : session(std::move(props)), renderer(CreateVideoRenderer()),
@@ -1056,6 +1065,15 @@ struct GuiApplication::StreamView {
   int chrome_attempts = 30;
 #endif
   bool was_visible = false;
+#if defined(__APPLE__)
+  // Last painted controller microphone snapshot and the notice it produced.
+  uint64_t microphone_revision = 0;
+  MicrophoneButton microphone_button = MicrophoneButton::off;
+  MicrophoneIssue microphone_issue = MicrophoneIssue::none;
+  bool microphone_permission_notice = false;
+  bool microphone_first_use_notice = false;
+  uint64_t microphone_notice_expires = 0;  // SDL ticks; zero keeps the notice.
+#endif
   slint::ComponentHandle<ui::StreamWindow> window = ui::StreamWindow::create();
 
   bool Visible() const {
@@ -1284,6 +1302,9 @@ int GuiApplication::Run(bool login_launch) {
   announcements_.SetStorageDirectory(path_manager_->GetCachePath() /
                                      "announcement_reads");
   config_center_ = std::make_unique<ConfigCenter>(cache_path_ + "/config.ini");
+#ifdef __APPLE__
+  microphone_.SetAllowed(config_center_->MicrophoneRedirectAllowed());
+#endif
 #ifdef _WIN32
   if (SupportsServiceAutostart() && SharedHostIdentity::Configured()) {
     // User-session features attach after unlock; the persistent host keeps
@@ -1816,6 +1837,11 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
 #endif
   main->set_lock_on_disconnect_enabled(config_center_->IsLockOnDisconnect());
   main->set_trusted_devices_only(config_center_->IsTrustedDevicesOnly());
+#ifdef __APPLE__
+  main->set_microphone_settings_visible(true);
+  main->set_microphone_redirect_allowed(MicrophoneRedirectAllowed());
+  main->set_microphone_component_installed(MicrophoneComponentStatus().installed);
+#endif
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   main->set_privacy_setting_available(true);
   main->set_lock_on_disconnect_available(true);
@@ -2408,6 +2434,76 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     RefreshMacPermissionStatus(true);
 #endif
   });
+  main->on_microphone_component_request([this, main] {
+#ifdef __APPLE__
+    if (main->get_microphone_component_busy()) return;
+    const bool installed = MicrophoneComponentStatus().installed;
+    main->set_microphone_component_installed(installed);
+    main->set_microphone_component_dialog_install(!installed);
+    main->set_microphone_component_succeeded(false);
+    std::string status;
+    if (installed) {
+      if (const auto owner = CurrentMicrophoneOwner()) {
+        const int language = localization_language_index_;
+        status = owner->display_name.empty()
+            ? std::string(localization::microphone_in_use[language])
+            : FormatName(localization::microphone_in_use_named[language], owner->display_name);
+      }
+    }
+    main->set_microphone_component_status(UiText(status));
+    main->set_microphone_component_dialog_open(true);
+#endif
+  });
+  main->on_microphone_component_confirm([this, main] {
+#ifdef __APPLE__
+    if (main->get_microphone_component_busy()) return;
+    const bool install = main->get_microphone_component_dialog_install();
+    main->set_microphone_component_busy(true);
+    main->set_microphone_component_status(UiText(std::string{}));
+    auto done = [this, main, install](ComponentResult result, std::string detail) {
+      const int language = localization_language_index_;
+      main->set_microphone_component_busy(false);
+      main->set_microphone_component_installed(MicrophoneComponentStatus().installed);
+      std::string status;
+      switch (result) {
+        case ComponentResult::success:
+          main->set_microphone_component_succeeded(true);
+          status = install ? localization::microphone_installed_ok[language]
+                           : localization::microphone_uninstalled_ok[language];
+          // The allow switch stays a settings draft; only Save commits it.
+          break;
+        case ComponentResult::cancelled:
+          main->set_microphone_component_dialog_open(false);
+          return;
+        case ComponentResult::in_use:
+          if (const auto owner = CurrentMicrophoneOwner(); owner && !owner->display_name.empty())
+            status = FormatName(localization::microphone_in_use_named[language], owner->display_name);
+          else
+            status = localization::microphone_in_use[language];
+          break;
+        case ComponentResult::in_progress:
+          return;
+        case ComponentResult::failed:
+          LOG_WARN("Microphone component {} failed: {}", install ? "install" : "uninstall", detail);
+          status = install ? localization::microphone_install_failed[language]
+                           : localization::microphone_uninstall_failed[language];
+          break;
+      }
+      main->set_microphone_component_status(UiText(status));
+    };
+    if (install) InstallMicrophoneComponent(std::move(done));
+    else UninstallMicrophoneComponent(std::move(done));
+#endif
+  });
+  main->on_microphone_component_cancel([main] {
+    if (main->get_microphone_component_busy()) return;
+    main->set_microphone_component_dialog_open(false);
+  });
+  main->on_turn_off_microphone([this] {
+#ifdef __APPLE__
+    DisconnectMicrophoneOwner();
+#endif
+  });
   main->on_open_portable_service([this] {
 #if _WIN32 && CROSSDESK_PORTABLE
     if (portable_service_install_state_.load(std::memory_order_acquire) ==
@@ -2507,6 +2603,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     if (props->wall_managed_) {
       if (ui_->gallery_control_id.empty() && controlled_remote_id_ == props->remote_id_)
         ReleaseControl();
+#ifdef __APPLE__
+      StopControllerMicrophone(*props);
+#endif
       props->stream_window_open_ = false;
     } else if (FindRemoteSession(props->remote_id_) == props) {
       DisconnectSession(props->remote_id_);
@@ -2701,6 +2800,32 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     else
       UnmuteRemoteAudio(props);
     SyncAudioPlayback();
+  });
+  stream->on_toggle_microphone([this, &view] {
+#if defined(__APPLE__)
+    const auto& props = view.session;
+    if (!props->connection_established_) return;
+    // The host supports the feature but has not allowed it: explain instead of
+    // sending a request the host would deny.
+    if (!props->SupportsMicrophone() && props->MicrophoneVersion() >= 1) {
+      ShowMicrophoneNotice(view, localization::microphone_msg_denied[localization_language_index_]);
+      return;
+    }
+    ClearMicrophoneNotice(view);
+    ToggleMicrophone(*props);
+#endif
+  });
+  stream->on_microphone_notice_action_clicked([this, &view] {
+#if defined(__APPLE__)
+    if (view.microphone_permission_notice) OpenMicrophonePreferences();
+    ClearMicrophoneNotice(view);
+#endif
+  });
+  stream->on_microphone_notice_dismissed([this, &view] {
+#if defined(__APPLE__)
+    if (view.microphone_first_use_notice) MarkMicrophoneFirstUseHintShown();
+    ClearMicrophoneNotice(view);
+#endif
   });
   stream->on_select_file([this, &view] {
     OpenFileManager(view.session->remote_id_);
@@ -3024,6 +3149,10 @@ void GuiApplication::Tick() {
   HandlePendingPresenceProbe();
   HandlePresenceProbeTimeout();
   HandlePrivacy();
+#ifdef __APPLE__
+  TickMicrophone();
+  TickControllerMicrophone();
+#endif
   if (privacy_settings_changed_) {
     for (const auto& window : {ui_->main, ui_->wall})
       window->set_privacy_local_unlock_allowed(config_center_->IsPrivacyLocalUnlockAllowed());
@@ -4224,6 +4353,112 @@ void GuiApplication::InitializeStreamWindow(StreamView& view) {
       static_cast<float>(view.normal_size.width), static_cast<float>(view.normal_size.height)}));
 }
 
+#if defined(__APPLE__)
+void GuiApplication::ShowMicrophoneNotice(StreamView& view, const std::string& text, bool sticky,
+                                          bool permission_action, bool first_use) {
+  const int language = localization_language_index_;
+  view.microphone_permission_notice = permission_action;
+  view.microphone_first_use_notice = first_use;
+  view.microphone_notice_expires = sticky ? 0 : SDL_GetTicks() + 5000;
+  view.window->set_microphone_notice_sticky(sticky);
+  view.window->set_microphone_notice_action(
+      UiText(permission_action ? localization::microphone_open_settings[language] : std::string{}));
+  view.window->set_microphone_notice(UiText(text));
+}
+
+void GuiApplication::ClearMicrophoneNotice(StreamView& view) {
+  view.microphone_permission_notice = false;
+  view.microphone_first_use_notice = false;
+  view.microphone_notice_expires = 0;
+  view.window->set_microphone_notice(UiText(std::string{}));
+  view.window->set_microphone_notice_action(UiText(std::string{}));
+  view.window->set_microphone_notice_sticky(false);
+}
+
+void GuiApplication::SyncStreamMicrophone(StreamView& view, bool connected) {
+  const auto& props = view.session;
+  auto& stream = view.window;
+  const int language = localization_language_index_;
+  // Version 0: the host cannot provide CrossDesk Microphone, so hide the button.
+  const bool visible = connected && props->MicrophoneVersion() >= 1;
+  const auto state = props->MicrophoneUiState();
+  const bool allowed = props->SupportsMicrophone();
+  int ui_state = 0;
+  std::string reason;
+  switch (state.button) {
+    case MicrophoneButton::off: ui_state = 0; break;
+    case MicrophoneButton::starting: ui_state = 1; break;
+    case MicrophoneButton::on: ui_state = 2; break;
+    case MicrophoneButton::unavailable: ui_state = 3; break;
+  }
+  if (ui_state == 0 && visible && !allowed) {
+    ui_state = 3;
+    reason = localization::microphone_tip_denied[language];
+  } else if (ui_state == 3) {
+    switch (state.issue) {
+      case MicrophoneIssue::no_permission: reason = localization::microphone_tip_no_permission[language]; break;
+      case MicrophoneIssue::host_denied: reason = localization::microphone_tip_denied[language]; break;
+      case MicrophoneIssue::driver_missing: reason = localization::microphone_tip_driver_missing[language]; break;
+      case MicrophoneIssue::busy:
+        reason = state.owner_name.empty()
+            ? std::string(localization::microphone_tip_busy[language])
+            : FormatName(localization::microphone_tip_busy_named[language], state.owner_name);
+        break;
+      case MicrophoneIssue::unsupported: reason = localization::microphone_tip_unsupported[language]; break;
+      default: break;
+    }
+  }
+  stream->set_microphone_visible(visible);
+  stream->set_microphone_state(ui_state);
+  stream->set_microphone_reason(UiText(reason));
+
+  if (const auto change = props->MicrophoneUiChange(view.microphone_revision)) {
+    const bool changed = change->issue != view.microphone_issue || change->button != view.microphone_button;
+    if (changed && change->issue != MicrophoneIssue::none) {
+      switch (change->issue) {
+        case MicrophoneIssue::no_permission:
+          ShowMicrophoneNotice(view, localization::microphone_msg_no_permission[language], true, true);
+          break;
+        case MicrophoneIssue::host_denied:
+          ShowMicrophoneNotice(view, localization::microphone_msg_denied[language]);
+          break;
+        case MicrophoneIssue::driver_missing:
+          ShowMicrophoneNotice(view, localization::microphone_msg_driver_missing[language]);
+          break;
+        case MicrophoneIssue::busy:
+          ShowMicrophoneNotice(view, change->owner_name.empty()
+              ? std::string(localization::microphone_msg_busy[language])
+              : FormatName(localization::microphone_msg_busy_named[language], change->owner_name));
+          break;
+        case MicrophoneIssue::unsupported:
+          ShowMicrophoneNotice(view, localization::microphone_tip_unsupported[language]);
+          break;
+        case MicrophoneIssue::stopped_by_host:
+          ShowMicrophoneNotice(view, localization::microphone_msg_stopped[language]);
+          break;
+        case MicrophoneIssue::failed:
+          // Raw reasons are for logs only; the user gets an actionable sentence.
+          LOG_WARN("Controller microphone failed: {}", change->reason);
+          ShowMicrophoneNotice(view, change->reason.find("default audio device") != std::string::npos
+              ? localization::microphone_msg_no_device[language]
+              : localization::microphone_msg_failed[language]);
+          break;
+        case MicrophoneIssue::none: break;
+      }
+    } else if (change->button == MicrophoneButton::on && view.microphone_button != MicrophoneButton::on) {
+      if (view.microphone_permission_notice) ClearMicrophoneNotice(view);
+      if (ShouldShowMicrophoneFirstUseHint())
+        ShowMicrophoneNotice(view, localization::microphone_msg_first_use[language], true, false, true);
+    }
+    view.microphone_issue = change->issue;
+    view.microphone_button = change->button;
+  }
+  if (!connected && !stream->get_microphone_notice().empty()) ClearMicrophoneNotice(view);
+  if (view.microphone_notice_expires != 0 && SDL_GetTicks() >= view.microphone_notice_expires)
+    ClearMicrophoneNotice(view);
+}
+#endif
+
 void GuiApplication::SyncStreamWindow(StreamView& view) {
   auto& stream = view.window;
   const auto& props = view.session;
@@ -4346,6 +4581,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   stream->set_remote_cursor_active(remote_cursor_active);
   stream->set_remote_cursor_shape(remote_cursor_shape);
   stream->set_audio_enabled(props->audio_capture_button_pressed_);
+#if defined(__APPLE__)
+  SyncStreamMicrophone(view, status == MiniRtcConnectionStatus::MiniRtcConnectionConnected);
+#endif
   {
     std::lock_guard lock(props->video_settings_mutex_);
     if (props->video_settings_pending_ &&
@@ -4790,6 +5028,16 @@ void GuiApplication::SyncIncomingControllers() {
   const int selected = server_window_state::ReconcileSelectedController(
       ui_->controller_ids, &selected_server_remote_id_);
   ui_->main->set_selected_controller(selected);
+#ifdef __APPLE__
+  std::string microphone_text;
+  if (const auto owner = CurrentMicrophoneOwner()) {
+    const int language = localization_language_index_;
+    microphone_text = owner->display_name.empty()
+        ? std::string(localization::microphone_using[language])
+        : FormatName(localization::microphone_using_named[language], owner->display_name);
+  }
+  ui_->main->set_microphone_owner_text(UiText(microphone_text));
+#endif
 }
 
 void GuiApplication::CancelFileTransfer(uint32_t file_id) {
@@ -5234,6 +5482,17 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
   const auto previous_connection_mode = config_center_->GetConnectionMode();
   auto& main = ui_->Window(gallery_window);
   main->set_settings_save_error("");
+#ifdef __APPLE__
+  const bool allow_microphone = main->get_microphone_redirect_allowed();
+  auto save_microphone = [&] {
+    if (SetMicrophoneRedirectAllowed(allow_microphone)) return true;
+    main->set_settings_save_error(UiText(localization::Literal(
+        "无法保存麦克风设置，请重试。", localization_language_index_)));
+    return false;
+  };
+  // Earlier setters can fail on the same unwritable config before reaching a revocation.
+  if (!allow_microphone && !save_microphone()) return false;
+#endif
   if (main->get_trusted_devices_only() && !trusted_devices_) {
     main->set_settings_save_error(UiText(localization::Literal(
         "无法读取设备身份或可信列表，请修复后再启用。", localization_language_index_)));
@@ -5424,6 +5683,9 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
         props->preview_needs_sync_ = true;
     ui_->gallery_synced = {};
   }
+#ifdef __APPLE__
+  if (allow_microphone && !save_microphone()) return false;
+#endif
   if (config_center_->SetTrustedDevicesOnly(main->get_trusted_devices_only()) != 0) {
     main->set_settings_save_error(UiText(localization::Literal(
         "无法保存可信设备设置，请重试。", localization_language_index_)));
@@ -6021,8 +6283,12 @@ void GuiApplication::SyncAudioPlayback() {
         props->connection_status_ == MiniRtcConnectionStatus::MiniRtcConnectionConnected &&
         props->audio_capture_button_pressed_ &&
         (props->stream_window_open_ || (wall_open && props->wall_managed_));
-    if (props->audio_allowed_.exchange(allowed) != allowed)
+    if (props->audio_allowed_.exchange(allowed) != allowed) {
       props->preview_needs_sync_ = true;
+#ifdef __APPLE__
+      if (!allowed && props->microphone_playback_) props->microphone_playback_->DiscardPlayback();
+#endif
+    }
     if (!allowed) devices_.ClearAudio(id);
   }
 }

@@ -115,19 +115,8 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_file_browser = false;
   info.supports_file_clipboard = false;
   info.file_clipboard_version = 0;
-}
-
-void CopyHostName(HostInfo& info, const std::string& host_name) {
-  std::size_t size = std::min(
-      {host_name.size(), host_name.find('\0'), sizeof(info.host_name) - 1});
-  // Keep the fixed-size UTF-8 field from ending inside a multibyte character.
-  while (size > 0 && size < host_name.size() &&
-         (static_cast<unsigned char>(host_name[size]) & 0xC0) == 0x80) {
-    --size;
-  }
-  std::memcpy(info.host_name, host_name.data(), size);
-  info.host_name[size] = '\0';
-  info.host_name_size = size;
+  info.supports_microphone = false;
+  info.microphone_version = 0;
 }
 
 bool AllocateHostDisplays(HostInfo& info, std::size_t count) {
@@ -151,6 +140,15 @@ char* DuplicateString(const std::string& value) {
 }
 
 }  // namespace
+
+size_t CopyWireText(char (&out)[64], std::string_view text) {
+  size_t size = std::min({text.size(), text.find('\0'), sizeof(out) - 1});
+  while (size && size < text.size() &&
+         (static_cast<unsigned char>(text[size]) & 0xc0) == 0x80) --size;
+  if (size) std::memcpy(out, text.data(), size);
+  out[size] = '\0';
+  return size;
+}
 
 bool ParseDisplayResolutionPreferences(
     const std::string& text, std::vector<DisplayResolutionPreference>& result) {
@@ -206,7 +204,7 @@ RemoteAction MakeHostInformation(const std::string& host_name,
 
   action.i.supports_privacy_screen = supports_privacy_screen;
   action.i.platform = platform;
-  CopyHostName(action.i, host_name);
+  action.i.host_name_size = CopyWireText(action.i.host_name, host_name);
   // Never advertise a truncated version as a different, valid release.
   if (app_version.size() < sizeof(action.i.app_version) &&
       app_version.find('\0') == std::string::npos) {
@@ -351,6 +349,24 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
       object["privacy_command"] = {{"flag", action.pc.flag},
                                    {"block_local_input", action.pc.block_local_input}};
       break;
+    case ControlType::microphone_command:
+      if (action.mc.flag < MicrophoneCommandFlag::query ||
+          action.mc.flag > MicrophoneCommandFlag::disable) return {};
+      object["microphone_command"] = {{"flag", action.mc.flag},
+                                      {"request_id", action.mc.request_id}};
+      break;
+    case ControlType::microphone_status: {
+      const auto& s = action.ms;
+      if (s.state < MicrophoneState::unsupported || s.state > MicrophoneState::failed)
+        return {};
+      char name[64], reason[64];
+      CopyWireText(name, {s.owner_name, sizeof(s.owner_name)});
+      CopyWireText(reason, {s.reason, sizeof(s.reason)});
+      object["microphone_status"] = {{"state", s.state}, {"owner_is_self", s.owner_is_self},
+          {"owner_name", name}, {"revision", s.revision}, {"reason", reason},
+          {"request_id", s.request_id}};
+      break;
+    }
     case ControlType::privacy_status:
       object["privacy_status"] = {{"state", action.ps.state},
           {"supported", action.ps.supported},
@@ -379,6 +395,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"display_num", action.i.display_num},
           {"displays", displays},
           {"supports_privacy_screen", action.i.supports_privacy_screen},
+          {"supports_microphone", action.i.supports_microphone},
+          {"microphone_version", action.i.microphone_version},
           {"supports_video_settings", action.i.supports_video_settings},
           {"supports_high_frame_rate", action.i.supports_high_frame_rate},
           {"supports_video_codec_status", action.i.supports_video_codec_status},
@@ -618,6 +636,29 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.pc.block_local_input = command.at("block_local_input").get<bool>();
         break;
       }
+      case ControlType::microphone_command: {
+        const auto& command = object.at("microphone_command");
+        int64_t flag, request;
+        if (!ReadInteger(command, "flag", 0, int(MicrophoneCommandFlag::disable), flag) ||
+            !ReadInteger(command, "request_id", 0, UINT32_MAX, request)) return false;
+        output.mc = {static_cast<MicrophoneCommandFlag>(flag), uint32_t(request)};
+        break;
+      }
+      case ControlType::microphone_status: {
+        const auto& status = object.at("microphone_status");
+        int64_t state, revision, request;
+        if (!ReadInteger(status, "state", 0, int(MicrophoneState::failed), state) ||
+            !ReadInteger(status, "revision", 0, UINT32_MAX, revision) ||
+            !ReadInteger(status, "request_id", 0, UINT32_MAX, request)) return false;
+        output.ms = {};
+        output.ms.state = static_cast<MicrophoneState>(state);
+        output.ms.revision = uint32_t(revision);
+        output.ms.request_id = uint32_t(request);
+        output.ms.owner_is_self = status.at("owner_is_self").get<bool>();
+        CopyWireText(output.ms.owner_name, status.at("owner_name").get_ref<const std::string&>());
+        CopyWireText(output.ms.reason, status.at("reason").get_ref<const std::string&>());
+        break;
+      }
       case ControlType::privacy_status: {
         const auto& status = object.at("privacy_status");
         const int state = status.at("state").get<int>();
@@ -699,9 +740,11 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.supports_file_clipboard =
             host_info_object.value("supports_file_clipboard", false);
         output.i.file_clipboard_version = host_info_object.value("file_clipboard_version", 0);
+        output.i.supports_microphone = host_info_object.value("supports_microphone", false);
+        output.i.microphone_version = host_info_object.value("microphone_version", 0);
         const std::string host_name =
             host_info_object.at("host_name").get<std::string>();
-        CopyHostName(output.i, host_name);
+        output.i.host_name_size = CopyWireText(output.i.host_name, host_name);
 
         const auto& displays = host_info_object.at("displays");
         if (!displays.is_array()) return false;

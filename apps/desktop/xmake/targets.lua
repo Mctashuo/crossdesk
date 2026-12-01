@@ -186,7 +186,97 @@ function setup_targets()
         add_files("apps/desktop/tests/remote_input_dispatcher_scroll_test.cpp",
             "apps/desktop/src/gui/features/input/remote_input_dispatcher.cpp")
 
+    target("microphone_lease_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_includedirs("apps/desktop/src/virtual_microphone")
+        add_files("apps/desktop/tests/microphone_lease_test.cpp",
+            "apps/desktop/src/virtual_microphone/microphone_lease.cpp")
+
+    target("microphone_jitter_buffer_test")
+        set_kind("binary")
+        set_default(false)
+        add_includedirs("apps/desktop/src/virtual_microphone")
+        add_files("apps/desktop/tests/microphone_jitter_buffer_test.cpp",
+            "apps/desktop/src/virtual_microphone/microphone_jitter_buffer.cpp")
+
+    local mic_macos = "apps/desktop/src/platform/macos/virtual_microphone/"
+    local mic_common = "apps/desktop/src/virtual_microphone/"
+    target("microphone_host_controller_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_includedirs("apps/desktop/src/virtual_microphone")
+        add_files("apps/desktop/tests/microphone_host_controller_test.cpp",
+            "apps/desktop/src/virtual_microphone/microphone_host_controller.cpp",
+            "apps/desktop/src/virtual_microphone/microphone_lease.cpp",
+            "apps/desktop/src/virtual_microphone/virtual_microphone.cpp")
+        if is_os("macosx") then
+            add_files(mic_macos .. "microphone_client.cpp", mic_common .. "microphone_jitter_buffer.cpp")
+        end
+
     if is_os("macosx") then
+        target("controller_microphone_test")
+            set_kind("binary")
+            set_default(false)
+            add_deps("crossdesk_wire")
+            add_includedirs("apps/desktop/src/gui")
+            add_files("apps/desktop/tests/controller_microphone_test.cpp",
+                "apps/desktop/src/gui/runtime/controller_microphone.cpp")
+
+        target("microphone_pcm_test")
+            set_kind("binary")
+            set_default(false)
+            add_includedirs("apps/desktop/src/platform/macos/gui/runtime")
+            add_files("apps/desktop/tests/microphone_pcm_test.cpp")
+
+        target("crossdesk_microphone_helper")
+            set_kind("binary")
+            add_files("apps/desktop/src/platform/macos/microphone_component_helper.mm")
+            add_mxxflags("-fobjc-arc")
+            add_frameworks("Foundation")
+
+        target("crossdesk_microphone_driver")
+            set_kind("binary")
+            set_filename("CrossDeskMicrophone.driver/Contents/MacOS/CrossDeskMicrophone")
+            add_files(mic_macos .. "microphone_driver.cpp", mic_macos .. "microphone_server.cpp",
+                "deps/thirdparty/libaspl/src/*.cpp")
+            add_includedirs("deps/thirdparty/libaspl/include", {system = true})
+            add_cxxflags("-fvisibility=hidden", "-Wno-invalid-offsetof")
+            add_ldflags("-bundle", "-Wl,-dead_strip_dylibs", {force = true})
+            add_frameworks("CoreFoundation", "SystemConfiguration")
+            add_syslinks("bsm")
+            after_build(function(target)
+                local bundle = path.join(target:targetdir(), "CrossDeskMicrophone.driver")
+                os.cp("apps/desktop/resources/macos/microphone/Info.plist", path.join(bundle, "Contents"))
+                -- The installer replaces the HAL driver (and restarts coreaudiod) only when
+                -- CFBundleVersion changes. Derive it from the unsigned driver binary so every
+                -- driver change ships, while an unchanged driver never interrupts audio.
+                local checksum = os.iorunv("cksum", {target:targetfile()}):match("^(%d+)")
+                assert(checksum, "cannot checksum microphone driver")
+                os.vrunv("/usr/libexec/PlistBuddy", {"-c", "Set :CFBundleVersion " .. checksum,
+                    path.join(bundle, "Contents", "Info.plist")})
+                os.vrunv("codesign", {"--force", "--sign", "-", "--timestamp=none", bundle})
+            end)
+
+        target("microphone_ipc_test")
+            set_kind("binary")
+            set_default(false)
+            add_includedirs(mic_common, mic_macos)
+            add_files("apps/desktop/tests/microphone_ipc_test.cpp",
+                mic_macos .. "microphone_client.cpp", mic_macos .. "microphone_server.cpp",
+                mic_common .. "microphone_jitter_buffer.cpp")
+            add_frameworks("CoreFoundation", "SystemConfiguration")
+            add_syslinks("bsm")
+
+        target("microphone_driver_properties_test")
+            set_kind("binary")
+            set_default(false)
+            add_deps("crossdesk_microphone_driver", {inherit = false})
+            add_files("apps/desktop/tests/microphone_driver_properties_test.cpp")
+            add_frameworks("CoreFoundation")
+
         target("macos_keyboard_capturer_test")
             set_kind("binary")
             set_default(false)
@@ -724,6 +814,7 @@ function setup_targets()
         add_packages("libyuv", "tinyfiledialogs", "openssl3", "libsdl3", "nlohmann_json", "asio", "websocketpp")
         add_defines("ASIO_STANDALONE")
         add_files("apps/desktop/src/network/lan/*.cpp")
+        add_files("apps/desktop/src/virtual_microphone/*.cpp")
         if not is_config("CROSSDESK_PORTABLE", true) then
             add_defines("CROSSDESK_HAS_UPDATER=1", {public = true})
             add_deps("updater_core")
@@ -782,6 +873,8 @@ function setup_targets()
                 "apps/desktop/src/platform/windows/gui/tray")
             add_includedirs("apps/desktop/src/platform/windows/service")
         elseif is_os("macosx") then
+            add_files(mic_macos .. "microphone_client.cpp")
+            add_includedirs(mic_common)
             add_files("apps/desktop/resources/macos/crossdesk.icns",
                 "apps/desktop/resources/macos/status_item.svg",
                 {rule = "utils.bin2c", nozeroend = true})
@@ -869,6 +962,9 @@ function setup_targets()
         add_deps("rd_log", "desktop_common", "gui", "single_instance")
         if not is_config("CROSSDESK_PORTABLE", true) then
             add_deps("crossdesk_updater", {inherit = false})
+        end
+        if is_os("macosx") then
+            add_deps("crossdesk_microphone_driver", "crossdesk_microphone_helper", {inherit = false})
         end
         add_files("apps/desktop/src/app/*.cpp")
         add_includedirs("apps/desktop/src", "apps/desktop/src/app", {public = true})

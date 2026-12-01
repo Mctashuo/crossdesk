@@ -26,6 +26,7 @@
 #include "features/gallery/preview_resolution.h"
 #include "features/input/scroll_accumulator.h"
 #include "runtime/display_resolution_state.h"
+#include "runtime/controller_microphone.h"
 #include "cursor_presentation.h"
 #include "minirtc.h"
 #include "rendering/video_latency.h"
@@ -34,6 +35,7 @@
 #include "runtime/connection_auth_state.h"
 
 namespace crossdesk {
+class MacVoiceIO;
 class PeerEventHandler;
 class Thumbnail;
 class VideoRenderer;
@@ -204,6 +206,60 @@ struct RemoteSession {
   bool video_settings_failed_ = false;
   uint64_t video_settings_request_tick_ = 0;
   std::mutex privacy_status_mutex_;
+  // Network callbacks publish snapshots, the UI reads them on its stream tick.
+  mutable std::mutex microphone_mutex_;
+  bool microphone_supported_ = false;
+  // Host microphone protocol version; zero means the host has no microphone support.
+  int microphone_version_ = 0;
+  std::optional<MicrophoneStatus> microphone_status_;
+  uint32_t microphone_request_id_ = 0;  // UI thread only, zero denotes a broadcast.
+#ifdef __APPLE__
+  ControllerMicrophone controller_microphone_;  // Protected by microphone_mutex_.
+  MacVoiceIO* microphone_playback_ = nullptr;  // Protected by audio_delivery_mutex_.
+#endif
+  MicrophoneViewState MicrophoneUiState() const {
+#ifdef __APPLE__
+    std::lock_guard lock(microphone_mutex_);
+    return controller_microphone_.View();
+#else
+    return {};
+#endif
+  }
+  // UI tick notification. Each view keeps its last_seen revision and reads the
+  // full snapshot on attachment (MicrophoneUiState).
+  std::optional<MicrophoneViewState> MicrophoneUiChange(uint64_t& last_seen) const {
+#ifdef __APPLE__
+    std::lock_guard lock(microphone_mutex_);
+    const auto& view = controller_microphone_.View();
+    if (view.revision != last_seen) {
+      last_seen = view.revision;
+      return view;
+    }
+#endif
+    return std::nullopt;
+  }
+  void ResetMicrophoneConnection() {
+    std::lock_guard lock(microphone_mutex_);
+#ifdef __APPLE__
+    if (microphone_supported_) controller_microphone_.CapabilityChanged(false);
+    controller_microphone_.Stop();
+#endif
+    microphone_status_.reset();
+    microphone_supported_ = false;
+    microphone_version_ = 0;
+  }
+  bool SupportsMicrophone() const {
+    std::lock_guard lock(microphone_mutex_);
+    return microphone_supported_;
+  }
+  int MicrophoneVersion() const {
+    std::lock_guard lock(microphone_mutex_);
+    return microphone_version_;
+  }
+  std::optional<MicrophoneStatus> LatestMicrophoneStatus() const {
+    std::lock_guard lock(microphone_mutex_);
+    return microphone_status_;
+  }
   PrivacyStatus privacy_status_{};
   bool privacy_status_received_ = false;
   bool privacy_unlock_notice_ = false;

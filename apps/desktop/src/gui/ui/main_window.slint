@@ -146,6 +146,18 @@ export global UiStrings {
     in-out property <string> service-setup-title: "Install CrossDesk Service";
     in-out property <string> service-setup-message: "Administrator permission is required to control this device while it is locked.";
     in-out property <string> service-settings-label: "Lock-screen control service";
+    in-out property <string> microphone-allow: "Allow remote microphone input";
+    in-out property <string> microphone-allow-hint: "Lets controllers send their microphone to “CrossDesk Microphone” on this Mac for meetings and recording.";
+    in-out property <string> microphone-need-component: "Install the microphone component below to use this.";
+    in-out property <string> microphone-component-installed: "Microphone component · Installed";
+    in-out property <string> microphone-component-missing: "Microphone component · Not installed";
+    in-out property <string> microphone-uninstall: "Uninstall";
+    in-out property <string> microphone-installing: "Installing…";
+    in-out property <string> microphone-uninstalling: "Uninstalling…";
+    in-out property <string> microphone-install-title: "Install microphone component";
+    in-out property <string> microphone-install-message: "";
+    in-out property <string> microphone-uninstall-title: "Uninstall microphone component?";
+    in-out property <string> microphone-uninstall-message: "";
     in-out property <string> install-service: "Install";
     in-out property <string> service-installed: "Installed";
     in-out property <string> repair-service: "Repair";
@@ -780,6 +792,19 @@ export component MainWindow inherits Window {
     in-out property <bool> wayland-notice-open: false;
     in property <bool> portable-service-settings-visible: false;
     in property <bool> portable-service-dialog-open: false;
+    // macOS host microphone. The allow switch is part of the settings draft; the
+    // component row acts immediately because it needs administrator approval.
+    in property <bool> microphone-settings-visible: false;
+    in-out property <bool> microphone-redirect-allowed: false;
+    in property <bool> microphone-component-installed: false;
+    in property <bool> microphone-component-busy: false;
+    // Non-empty while a controller holds the microphone; blocks uninstalling.
+    in property <string> microphone-component-blocked: "";
+    in property <bool> microphone-component-dialog-open: false;
+    in property <bool> microphone-component-dialog-install: true;
+    in property <string> microphone-component-status: "";
+    in property <bool> microphone-component-succeeded: false;
+    in property <string> microphone-owner-text: "";
     in property <bool> portable-service-suppressed-notice-open: false;
     in property <bool> portable-service-installed: false;
     in property <bool> portable-service-needs-repair: false;
@@ -880,6 +905,10 @@ export component MainWindow inherits Window {
     callback retry-permission-migration;
     callback install-portable-service;
     callback open-portable-service;
+    callback microphone-component-request;
+    callback microphone-component-confirm;
+    callback microphone-component-cancel;
+    callback turn-off-microphone;
     callback cancel-portable-service;
     callback acknowledge-portable-service;
     callback acknowledge-portable-service-suppressed;
@@ -1438,7 +1467,9 @@ export component MainWindow inherits Window {
             width: badge-content.preferred-width; height: 26px;
             normal-background: #fff1d4; hover-background: #ffe7b5; pressed-background: #ffdc98;
             normal-outline-color: #eab95f; text-color: #784308;
-            tooltip: ServerStrings.heading + " · " + GalleryStrings.device-count(root.controllers.length);
+            tooltip: root.microphone-owner-text != ""
+                ? ServerStrings.heading + " · " + GalleryStrings.device-count(root.controllers.length) + "\n" + root.microphone-owner-text
+                : ServerStrings.heading + " · " + GalleryStrings.device-count(root.controllers.length);
             tooltip-suppressed: root.controller-panel-open;
             accessible-expandable: true;
             accessible-expanded: root.controller-panel-open;
@@ -1453,6 +1484,10 @@ export component MainWindow inherits Window {
                     text: ServerStrings.controlled-prefix + root.controllers.length + ServerStrings.controlled-suffix;
                     font-size: 12px; font-weight: 600; color: controlled-button.text-color;
                     vertical-alignment: center; accessible-role: none;
+                }
+                if root.microphone-owner-text != "": Text {
+                    text: "\u{f130}"; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 12px;
+                    color: #2463c7; vertical-alignment: center; accessible-role: none;
                 }
                 Text {
                     text: root.controller-panel-open ? FontAwesomeIcons.angle-up : FontAwesomeIcons.angle-down;
@@ -2381,6 +2416,8 @@ export component MainWindow inherits Window {
         select-file => { root.send-controller-file(root.controllers[root.selected-controller].remote-id); }
         disconnect-controller(id) => { root.disconnect-controller(id); }
         disconnect-all => { root.disconnect-all-controllers(); }
+        microphone-text: root.microphone-owner-text;
+        turn-off-microphone => { root.turn-off-microphone(); }
         dismiss-panel => { root.controller-panel-open = false; controlled-button.focus(); }
         init => { self.focus(); }
     }
@@ -3326,6 +3363,7 @@ export component MainWindow inherits Window {
                         SettingsGroup {
                             title: GalleryStrings.texts[120];
                             rows: 5 + (root.privacy-black-screen-available ? 1 : 0)
+                                + (root.microphone-settings-visible ? 2 : 0)
                                 + (root.mac-permission-settings-visible ? 1 : 0)
                                 + (root.portable-service-settings-visible ? 1 : 0);
                             SettingsToggleRow { label: UiStrings.privacy-on-connect; checked <=> root.privacy-on-connect-enabled; enabled: root.privacy-setting-available; }
@@ -3334,12 +3372,38 @@ export component MainWindow inherits Window {
                             SettingsToggleRow { label: UiStrings.lock-on-disconnect; checked <=> root.lock-on-disconnect-enabled; enabled: root.lock-on-disconnect-available; }
                             SettingsToggleRow { label: TrustStrings.only; checked <=> root.trusted-devices-only; }
                             SettingsRow {
-                                label: TrustStrings.title; divider: root.mac-permission-settings-visible || root.portable-service-settings-visible;
+                                label: TrustStrings.title; divider: root.microphone-settings-visible || root.mac-permission-settings-visible || root.portable-service-settings-visible;
                                 SettingsButton {
                                     x: parent.width - self.width - 12px; y: 4px;
                                     width: max(104px, self.label-width); height: 28px;
                                     text: TrustStrings.manage;
                                     clicked => { root.trusted-devices-open = true; root.trust-action("open", "", ""); }
+                                }
+                            }
+                            if root.microphone-settings-visible: SettingsHintToggleRow {
+                                label: UiStrings.microphone-allow;
+                                checked <=> root.microphone-redirect-allowed;
+                                hover-changed(show, px, py) => {
+                                    root.update-toggle-hint(
+                                        root.microphone-redirect-allowed && !root.microphone-component-installed
+                                            ? UiStrings.microphone-allow-hint + "\n" + UiStrings.microphone-need-component
+                                            : UiStrings.microphone-allow-hint,
+                                        show, px, py);
+                                }
+                            }
+                            if root.microphone-settings-visible: SettingsRow {
+                                label: root.microphone-component-installed
+                                    ? UiStrings.microphone-component-installed : UiStrings.microphone-component-missing;
+                                divider: root.mac-permission-settings-visible || root.portable-service-settings-visible;
+                                label-reserve: microphone-component-button.width + 24px;
+                                microphone-component-button := SettingsButton {
+                                    x: parent.width - self.width - 12px; y: 4px;
+                                    width: max(104px, self.label-width); height: 28px;
+                                    text: root.microphone-component-busy
+                                        ? (root.microphone-component-dialog-install ? UiStrings.microphone-installing : UiStrings.microphone-uninstalling)
+                                        : root.microphone-component-installed ? UiStrings.microphone-uninstall : UiStrings.install-service;
+                                    enabled: !root.microphone-component-busy;
+                                    clicked => { root.microphone-component-request(); }
                                 }
                             }
                             if root.mac-permission-settings-visible: SettingsRow {
@@ -4162,6 +4226,33 @@ export component MainWindow inherits Window {
                 else { root.install-portable-service(); }
             }
             secondary-action => { root.cancel-portable-service(); }
+        }
+    }
+
+    if root.microphone-component-dialog-open: Rectangle {
+        background: #15223835;
+        z: 50;
+        TouchArea { clicked => { focus-sink.focus(); } }
+        ServicePromptDialog {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(460px, parent.width - 32px);
+            available-height: parent.height - 32px;
+            title: root.microphone-component-dialog-install
+                ? UiStrings.microphone-install-title : UiStrings.microphone-uninstall-title;
+            message: root.microphone-component-dialog-install
+                ? UiStrings.microphone-install-message : UiStrings.microphone-uninstall-message;
+            status: root.microphone-component-status;
+            busy: root.microphone-component-busy;
+            succeeded: root.microphone-component-succeeded;
+            primary-text: root.microphone-component-succeeded ? UiStrings.ok
+                : root.microphone-component-dialog-install ? UiStrings.install-service : UiStrings.microphone-uninstall;
+            secondary-text: root.microphone-component-succeeded ? "" : UiStrings.cancel;
+            primary-action => {
+                if root.microphone-component-succeeded { root.microphone-component-cancel(); }
+                else { root.microphone-component-confirm(); }
+            }
+            secondary-action => { root.microphone-component-cancel(); }
         }
     }
 

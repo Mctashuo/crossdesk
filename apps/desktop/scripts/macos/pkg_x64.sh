@@ -77,6 +77,9 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${EXECUTABLE_PATH}" "${MACOS_DIR}/${APP_NAME_UPPER}"
 cp "$(dirname "${EXECUTABLE_PATH}")/crossdesk_updater" "${MACOS_DIR}/crossdesk_updater"
+install -m 0755 "$(dirname "${EXECUTABLE_PATH}")/crossdesk_microphone_helper" "${MACOS_DIR}/crossdesk_microphone_helper"
+ditto "$(dirname "${EXECUTABLE_PATH}")/CrossDeskMicrophone.driver" "${RESOURCES_DIR}/CrossDeskMicrophone.driver"
+install -m 0755 "${SCRIPT_DIR}/microphone_component.sh" "${RESOURCES_DIR}/microphone_component.sh"
 chmod +x "${MACOS_DIR}/crossdesk_updater"
 chmod +x "${MACOS_DIR}/${APP_NAME_UPPER}"
 
@@ -114,6 +117,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <true/>
     <key>NSAppleEventsUsageDescription</key>
     <string>应用需要发送 Apple 事件</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>CrossDesk 需要使用麦克风，以便在远程控制时把你的声音传到对方电脑。</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>应用需要录屏权限以捕获屏幕内容</string>
 </dict>
@@ -129,7 +134,10 @@ find "${APP_BUNDLE}" -name '._*' -delete
 echo ".app created successfully."
 
 mkdir -p build_pkg_scripts
-install -m 0755 "${SCRIPT_DIR}/autostart_postinstall.sh" build_pkg_scripts/postinstall
+install -m 0755 "${SCRIPT_DIR}/autostart_postinstall.sh" build_pkg_scripts/autostart_postinstall.sh
+install -m 0755 "${SCRIPT_DIR}/postinstall.sh" build_pkg_scripts/postinstall
+install -m 0755 "${SCRIPT_DIR}/microphone_component.sh" build_pkg_scripts/microphone_component.sh
+install -m 0755 "${MACOS_DIR}/crossdesk_microphone_helper" build_pkg_scripts/crossdesk_microphone_helper
 if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY:--}" != "-" ]]; then
     install -m 0755 "${SCRIPT_DIR}/tcc_migration_preinstall.sh" build_pkg_scripts/preinstall
 fi

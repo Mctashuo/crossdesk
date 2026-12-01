@@ -109,6 +109,12 @@ private:
   void SyncStreamWindows();
   void InitializeStreamWindow(StreamView& view);
   void SyncStreamWindow(StreamView& view);
+#if defined(__APPLE__)
+  void SyncStreamMicrophone(StreamView& view, bool connected);
+  void ShowMicrophoneNotice(StreamView& view, const std::string& text, bool sticky = false,
+                            bool permission_action = false, bool first_use = false);
+  void ClearMicrophoneNotice(StreamView& view);
+#endif
   void ShowStreamWindow(const std::shared_ptr<RemoteSession>& session);
   void SyncStreamVideoFrame(StreamView& view, std::optional<double> timer_lateness_ms);
   void SyncVideoFrameGapStats();

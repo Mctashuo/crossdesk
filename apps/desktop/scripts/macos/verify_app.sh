@@ -70,6 +70,21 @@ verify_dependencies() {
     done < <(otool -L "$macho" | tail -n +2 | awk '{ print $1 }')
 }
 
+DRIVER="${APP_BUNDLE}/Contents/Resources/CrossDeskMicrophone.driver"
+HELPER="${APP_BUNDLE}/Contents/MacOS/crossdesk_microphone_helper"
+if [[ ! -d "${DRIVER}" || ! -x "${HELPER}" || ! -x "${APP_BUNDLE}/Contents/Resources/microphone_component.sh" ]]; then
+    echo "Missing microphone component" >&2
+    exit 1
+fi
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${DRIVER}/Contents/Info.plist")" != cn.crossdesk.microphone.driver ]]; then
+    echo "Unexpected microphone driver identifier" >&2
+    exit 1
+fi
+lipo "${DRIVER}/Contents/MacOS/CrossDeskMicrophone" -verify_arch "${EXPECTED_ARCH}"
+lipo "${HELPER}" -verify_arch "${EXPECTED_ARCH}"
+codesign --verify --strict "${DRIVER}"
+codesign --verify --strict "${HELPER}"
+
 verify_dependencies "$APP_EXECUTABLE"
 UPDATER="$APP_BUNDLE/Contents/MacOS/crossdesk_updater"
 if [[ ! -x "$UPDATER" ]] || ! lipo "$UPDATER" -verify_arch "$EXPECTED_ARCH" >/dev/null 2>&1; then
@@ -101,8 +116,8 @@ verify_dependencies "$SLINT_LIBRARY"
 PLIST_MIN_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$INFO_PLIST")"
 BINARY_MIN_VERSION="$(otool -l "$APP_EXECUTABLE" | awk '
     $1 == "cmd" { build_version = ($2 == "LC_BUILD_VERSION"); version_min = ($2 == "LC_VERSION_MIN_MACOSX"); next }
-    build_version && $1 == "minos" { print $2; exit }
-    version_min && $1 == "version" { print $2; exit }')"
+    !version && ((build_version && $1 == "minos") || (version_min && $1 == "version")) { version = $2 }
+    END { print version }')"
 if [[ -z "$BINARY_MIN_VERSION" || "$PLIST_MIN_VERSION" != "$BINARY_MIN_VERSION" ]]; then
     echo "Minimum macOS version mismatch: plist=$PLIST_MIN_VERSION binary=${BINARY_MIN_VERSION:-unknown}" >&2
     exit 1
@@ -114,7 +129,8 @@ if [[ -n "$EXPECTED_SDK_VERSION" ]]; then
         local actual_sdk=""
         actual_sdk="$(otool -l "$macho" | awk '
             $1 == "cmd" { build_version = ($2 == "LC_BUILD_VERSION"); next }
-            build_version && $1 == "sdk" { print $2; exit }')"
+            !version && build_version && $1 == "sdk" { version = $2 }
+            END { print version }')"
         if [[ "$actual_sdk" != "$EXPECTED_SDK_VERSION" ]]; then
             echo "Unexpected macOS SDK in $macho: expected $EXPECTED_SDK_VERSION, got ${actual_sdk:-unknown}" >&2
             return 1
@@ -161,6 +177,8 @@ if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY:--}" != "-" ||
 
     verify_distribution_signature "$APP_BUNDLE"
     verify_distribution_signature "$UPDATER"
+    verify_distribution_signature "${DRIVER}"
+    verify_distribution_signature "${HELPER}"
     while IFS= read -r -d '' library; do
         verify_distribution_signature "$library"
     done < <(find "$FRAMEWORKS_DIR" -type f -name '*.dylib' -print0)

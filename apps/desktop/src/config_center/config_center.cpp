@@ -222,6 +222,11 @@ int ConfigCenter::Load() {
   auto_virtual_display_.store(ini_->GetBoolValue(section_, "auto_virtual_display", true));
 #endif
   privacy_black_screen_.store(ini_->GetBoolValue(section_, "privacy_black_screen", false));
+#ifdef __APPLE__
+  microphone_playback_via_sdl_ = ini_->GetBoolValue(section_, "microphone_playback_via_sdl", false);
+  microphone_first_use_hint_shown_ = ini_->GetBoolValue(section_, "microphone_first_use_hint_shown", false);
+  microphone_redirect_allowed_.store(ini_->GetBoolValue(section_, "microphone_redirect_allowed", false));
+#endif
   lock_on_disconnect_.store(
       ini_->GetBoolValue(section_, "lock_on_disconnect", true));
   trusted_devices_only_.store(
@@ -357,6 +362,11 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "auto_virtual_display", auto_virtual_display_.load());
 #endif
   ini_->SetBoolValue(section_, "privacy_black_screen", privacy_black_screen_.load());
+#ifdef __APPLE__
+  ini_->SetBoolValue(section_, "microphone_playback_via_sdl", microphone_playback_via_sdl_);
+  ini_->SetBoolValue(section_, "microphone_first_use_hint_shown", microphone_first_use_hint_shown_);
+  ini_->SetBoolValue(section_, "microphone_redirect_allowed", MicrophoneRedirectAllowed());
+#endif
   ini_->SetBoolValue(section_, "lock_on_disconnect", lock_on_disconnect_.load());
   ini_->SetBoolValue(section_, "trusted_devices_only", trusted_devices_only_.load());
   ini_->SetBoolValue(section_, "save_remote_previews",
@@ -694,7 +704,25 @@ bool ConfigCenter::IsPrivacyLocalUnlockAllowed() const {
   return privacy_local_unlock_allowed_.load();
 }
 
+int ConfigCenter::SetMicrophoneRedirectAllowed(bool allowed) {
 #ifdef __APPLE__
+  if (MicrophoneRedirectAllowed() == allowed) return 0;
+  if (StoreValues({{"microphone_redirect_allowed", allowed ? "true" : "false"}}) != 0) return -1;
+  microphone_redirect_allowed_.store(allowed);
+  return 0;
+#else
+  return allowed ? -1 : 0;
+#endif
+}
+
+#ifdef __APPLE__
+int ConfigCenter::MarkMicrophoneFirstUseHintShown() {
+  if (microphone_first_use_hint_shown_) return 0;
+  if (StoreValues({{"microphone_first_use_hint_shown", "true"}}) != 0) return -1;
+  microphone_first_use_hint_shown_ = true;
+  return 0;
+}
+
 int ConfigCenter::SetAutoVirtualDisplay(bool enabled) {
   if (auto_virtual_display_.load() == enabled) return 0;
   if (StoreValues({{"auto_virtual_display", enabled ? "true" : "false"}}) != 0) return -1;

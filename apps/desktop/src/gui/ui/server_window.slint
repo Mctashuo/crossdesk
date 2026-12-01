@@ -19,6 +19,7 @@ export global ServerStrings {
     in property <string> disconnect-all: "全部断开";
     in property <string> confirm-disconnect: "断开所有控制端的连接？";
     in property <string> cancel: "取消";
+    in property <string> turn-off-microphone: "关闭";
 }
 
 component SessionButton inherits FlatSurface {
@@ -104,15 +105,19 @@ export component ServerPanel inherits Rectangle {
     in property <string> current-file-name;
     in property <string> file-size-text;
     in-out property <bool> confirming-disconnect: false;
+    // Non-empty while a controller holds this computer's CrossDesk Microphone.
+    in property <string> microphone-text: "";
+    private property <length> microphone-space: root.microphone-text != "" ? 40px : 0px;
     private property <length> footer-height: send-file.width + disconnect-all.width + 6px > 205px ? 62px : 28px;
     private property <length> confirmation-space: root.controllers.length > 1 ? 6px + confirmation.preferred-height : 0px;
     private property <string> hovered-name;
     private property <length> tooltip-y;
-    out property <length> content-height: 10px + 24px + (root.controllers.length > 1 ? min(root.controllers.length, 6) * 34px : 28px) + 8px + root.footer-height + 10px + root.confirmation-space + (root.file-transfer-visible ? 58px : 0px);
+    out property <length> content-height: 10px + 24px + (root.controllers.length > 1 ? min(root.controllers.length, 6) * 34px : 28px) + 8px + root.footer-height + 10px + root.confirmation-space + root.microphone-space + (root.file-transfer-visible ? 58px : 0px);
     callback controller-selected(int);
     callback select-file;
     callback disconnect-controller(string);
     callback disconnect-all;
+    callback turn-off-microphone;
     callback dismiss-panel;
     forward-focus: keyboard;
     keyboard := FocusScope {
@@ -132,7 +137,7 @@ export component ServerPanel inherits Rectangle {
             }
             list := ScrollView {
                 x: 10px; y: 34px; width: parent.width - 20px;
-                height: max(0px, root.height - 34px - root.footer-height - 18px - root.confirmation-space - (root.file-transfer-visible ? 58px : 0px));
+                height: max(0px, root.height - 34px - root.footer-height - 18px - root.confirmation-space - root.microphone-space - (root.file-transfer-visible ? 58px : 0px));
                 viewport-width: self.visible-width;
                 viewport-height: root.controllers.length * (root.controllers.length > 1 ? 34px : 28px);
                 for controller[index] in root.controllers: row := Rectangle {
@@ -218,6 +223,26 @@ export component ServerPanel inherits Rectangle {
                 visible: root.confirming-disconnect;
                 x: 10px; y: footer.y + footer.height + 6px; width: parent.width - 20px; height: self.preferred-height;
                 text: ServerStrings.confirm-disconnect; color: #d92d20; font-size: 12px; wrap: word-wrap;
+            }
+            if root.microphone-text != "": FlatSurface {
+                x: 10px; y: footer.y + footer.height + 8px + root.confirmation-space;
+                width: parent.width - 20px; height: 32px;
+                background: #eef5fd; outline-color: #c9dcf6; border-radius: UiRadius.control;
+                Text {
+                    x: 8px; width: 14px; height: parent.height;
+                    text: "\u{f130}"; font-family: "Font Awesome 6 Free"; font-weight: 900;
+                    font-size: 12px; color: #2463c7; vertical-alignment: center; accessible-role: none;
+                }
+                microphone-label := Text {
+                    x: 26px; width: parent.width - self.x - microphone-off.width - 10px; height: parent.height;
+                    text: root.microphone-text; color: #24272d; font-size: 12px;
+                    vertical-alignment: center; overflow: elide;
+                }
+                microphone-off := SessionButton {
+                    x: parent.width - self.width - 2px; y: (parent.height - self.height) / 2;
+                    text: ServerStrings.turn-off-microphone;
+                    clicked => { root.turn-off-microphone(); }
+                }
             }
             if root.file-transfer-visible: VerticalLayout {
                 x: 10px; y: root.height - 62px; width: parent.width - 20px; height: 52px; spacing: 2px;

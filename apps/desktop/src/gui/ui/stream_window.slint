@@ -56,6 +56,11 @@ export global StreamStrings {
     in-out property <string> release-mouse: "Release Mouse";
     in-out property <string> audio: "Play audio";
     in-out property <string> mute: "Mute";
+    in-out property <string> microphone-on: "Turn on microphone";
+    in-out property <string> microphone-off: "Turn off microphone";
+    in-out property <string> microphone-starting: "Starting microphone…";
+    in-out property <string> open-settings: "Open settings";
+    in-out property <string> got-it: "Got it";
     in-out property <string> select-file: "Select File to Send";
     in-out property <string> show-stats: "Show network status";
     in-out property <string> hide-stats: "Hide network status";
@@ -421,6 +426,17 @@ export component StreamWindow inherits Window {
     in property <bool> remote-cursor-active: false;
     in property <int> remote-cursor-shape: 0;
     in property <bool> audio-enabled: true;
+    // Controller microphone: hidden when the host has no microphone support.
+    // State 0 off, 1 starting, 2 on, 3 unavailable. Unavailable stays clickable
+    // so the user can retry after granting permission or the host changes.
+    in property <bool> microphone-visible: false;
+    in property <int> microphone-state: 0;
+    in property <string> microphone-reason: "";
+    // Session notice. Sticky notices wait for the user; others fade after 5 s.
+    in property <string> microphone-notice: "";
+    in property <string> microphone-notice-action: "";
+    in property <bool> microphone-notice-sticky: false;
+    in property <int> microphone-notice-serial: 0;
     in property <bool> video-settings-enabled: false;
     in property <string> video-settings-feedback: "";
     in-out property <int> video-quality-index: 2;
@@ -489,6 +505,9 @@ export component StreamWindow inherits Window {
     callback toggle-mouse-control;
     callback toggle-privacy;
     callback toggle-audio;
+    callback toggle-microphone;
+    callback microphone-notice-action-clicked;
+    callback microphone-notice-dismissed;
     callback select-file;
     callback close-file-transfer;
     pure callback can-drop-file(data-transfer) -> bool;
@@ -526,6 +545,7 @@ export component StreamWindow inherits Window {
     private property <length> control-button-step: 32px;
     private property <length> control-shortcut-width: root.secure-attention-supported ? root.control-button-step : 0px;
     private property <length> control-privacy-width: root.privacy-visible ? root.control-button-step : 0px;
+    private property <length> control-microphone-width: root.microphone-visible ? root.control-button-step : 0px;
     private property <length> control-minimize-width: root.fullscreen-enabled ? root.control-button-step : 0px;
     private property <length> control-disconnect-gap: 8px;
     private property <length> control-buttons-x: root.control-docked-left ? 43px : 7px;
@@ -694,6 +714,7 @@ export component StreamWindow inherits Window {
                 if root.privacy-visible && privacy-button.has-hover { return privacy-button.tooltip-info; }
                 if video-button.has-hover { return video-button.tooltip-info; }
                 if audio-button.has-hover { return audio-button.tooltip-info; }
+                if root.microphone-visible && microphone-button.has-hover { return microphone-button.tooltip-info; }
                 if file-button.has-hover { return file-button.tooltip-info; }
                 if stats-button.has-hover { return stats-button.tooltip-info; }
                 if root.fullscreen-enabled && minimize-button.has-hover { return minimize-button.tooltip-info; }
@@ -1285,7 +1306,7 @@ export component StreamWindow inherits Window {
                 y: min(max(0px, root.control-pos-y), parent.height - self.height);
                 width: root.control-visual-expanded
                     ? min(80px + 7 * root.control-button-step + root.control-shortcut-width
-                        + root.control-privacy-width + root.control-minimize-width + root.control-disconnect-gap, parent.width)
+                        + root.control-privacy-width + root.control-microphone-width + root.control-minimize-width + root.control-disconnect-gap, parent.width)
                     : root.control-toolbar-height;
                 height: root.control-toolbar-height;
                 z: 10;
@@ -1366,11 +1387,30 @@ export component StreamWindow inherits Window {
                     tooltip: root.audio-enabled ? StreamStrings.mute : StreamStrings.audio;
                     clicked => { root.close-control-menus(); root.toggle-audio(); }
                 }
+                microphone-button := ControlBarButton {
+                    reveal-progress: root.control-content-progress;
+                    visible: root.control-content-visible && root.microphone-visible;
+                    action-enabled: root.control-expanded && root.microphone-visible;
+                    x: audio-button.x + root.control-button-step;
+                    y: (parent.height - self.height) / 2;
+                    icon: "\u{f130}";
+                    slashed: root.microphone-state == 0;
+                    selected: root.microphone-state == 1 || root.microphone-state == 2;
+                    muted: root.microphone-state == 3;
+                    tooltip: root.microphone-state == 1 ? StreamStrings.microphone-starting
+                        : root.microphone-state == 2 ? StreamStrings.microphone-off
+                        : root.microphone-state == 3 && root.microphone-reason != "" ? root.microphone-reason
+                        : StreamStrings.microphone-on;
+                    accessible-role: button;
+                    accessible-label: self.tooltip;
+                    accessible-action-default => { if self.action-enabled { self.clicked(); } }
+                    clicked => { root.close-control-menus(); root.toggle-microphone(); }
+                }
                 file-button := ControlBarButton {
                     reveal-progress: root.control-content-progress;
                     visible: root.control-content-visible;
                     action-enabled: root.control-expanded;
-                    x: root.control-buttons-x + 3 * root.control-button-step + root.control-shortcut-width + root.control-privacy-width;
+                    x: root.control-buttons-x + 3 * root.control-button-step + root.control-shortcut-width + root.control-privacy-width + root.control-microphone-width;
                     y: (parent.height - self.height) / 2;
                     icon: FontAwesomeIcons.folder-open; tooltip: StreamStrings.select-file;
                     clicked => { root.close-control-menus(); root.select-file(); }
@@ -1379,7 +1419,7 @@ export component StreamWindow inherits Window {
                     reveal-progress: root.control-content-progress;
                     visible: root.control-content-visible;
                     action-enabled: root.control-expanded;
-                    x: root.control-buttons-x + 4 * root.control-button-step + root.control-shortcut-width + root.control-privacy-width;
+                    x: root.control-buttons-x + 4 * root.control-button-step + root.control-shortcut-width + root.control-privacy-width + root.control-microphone-width;
                     y: (parent.height - self.height) / 2;
                     icon: "\u{f1de}"; selected: root.video-menu-open;
                     tooltip: StreamStrings.settings;
@@ -1394,7 +1434,7 @@ export component StreamWindow inherits Window {
                     reveal-progress: root.control-content-progress;
                     visible: root.control-content-visible;
                     action-enabled: root.control-expanded;
-                    x: root.control-buttons-x + 5 * root.control-button-step + root.control-shortcut-width + root.control-privacy-width;
+                    x: root.control-buttons-x + 5 * root.control-button-step + root.control-shortcut-width + root.control-privacy-width + root.control-microphone-width;
                     y: (parent.height - self.height) / 2;
                     icon: FontAwesomeIcons.signal; selected: root.stats-visible;
                     tooltip: root.stats-visible ? StreamStrings.hide-stats : StreamStrings.show-stats;
@@ -2031,6 +2071,60 @@ export component StreamWindow inherits Window {
                     x: 12px; y: 10px; width: parent.width - 24px;
                     text: root.service-warning; color: #805b12;
                     font-size: 12px; wrap: word-wrap;
+                }
+            }
+            // Microphone notices: one at a time, replaced by newer ones. The app clears
+            // non-sticky notices after a few seconds; sticky ones wait for a button.
+            if root.microphone-notice != "" && !root.modal-visible: FlatSurface {
+                private property <length> buttons-width:
+                    (root.microphone-notice-action != "" ? notice-action.width + 8px : 0px)
+                    + (root.microphone-notice-sticky ? notice-close.width + 8px : 0px);
+                x: (parent.width - self.width) / 2;
+                y: root.service-warning != "" && !root.service-warning-expired ? 60px : 12px;
+                width: min(560px, parent.width - 32px);
+                height: max(notice-text.preferred-height, 32px) + 16px;
+                background: white;
+                outline-color: UiSurface.edge;
+                border-radius: UiRadius.surface;
+                z: 12;
+                TouchArea { }
+                Text {
+                    x: 12px; y: 8px; width: 16px; height: 32px;
+                    text: "\u{f130}"; font-family: "Font Awesome 6 Free"; font-weight: 900;
+                    font-size: 13px; color: #2463c7; vertical-alignment: center;
+                    accessible-role: none;
+                }
+                notice-text := Text {
+                    x: 36px; y: 8px;
+                    width: parent.width - self.x - 12px - parent.buttons-width;
+                    min-height: 32px;
+                    text: root.microphone-notice; color: #24272d;
+                    font-size: 12px; wrap: word-wrap; vertical-alignment: center;
+                }
+                notice-action := PrimaryButton {
+                    visible: root.microphone-notice-action != "";
+                    x: parent.width - 12px - self.width
+                        - (root.microphone-notice-sticky ? notice-close.width + 8px : 0px);
+                    y: (parent.height - self.height) / 2;
+                    width: max(72px, notice-action-label.preferred-width + 24px);
+                    text: root.microphone-notice-action;
+                    clicked => { root.microphone-notice-action-clicked(); }
+                }
+                notice-action-label := Text {
+                    visible: false; accessible-role: none;
+                    text: root.microphone-notice-action; font-size: 12px; font-weight: 600;
+                }
+                notice-close := SecondaryButton {
+                    visible: root.microphone-notice-sticky;
+                    x: parent.width - 12px - self.width;
+                    y: (parent.height - self.height) / 2;
+                    width: max(72px, notice-close-label.preferred-width + 24px);
+                    text: StreamStrings.got-it;
+                    clicked => { root.microphone-notice-dismissed(); }
+                }
+                notice-close-label := Text {
+                    visible: false; accessible-role: none;
+                    text: StreamStrings.got-it; font-size: 12px; font-weight: 500;
                 }
             }
             if root.privacy-unlock-visible: DialogSurface {

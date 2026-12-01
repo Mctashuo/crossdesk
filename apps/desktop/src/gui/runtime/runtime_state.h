@@ -208,7 +208,7 @@ struct ConnectionState {
   };
   std::unordered_map<std::string, PendingReconnect> pending_reconnects_;
 
-  std::shared_mutex connection_status_mutex_;
+  mutable std::shared_mutex connection_status_mutex_;
   std::unordered_map<std::string, MiniRtcConnectionStatus> connection_status_;
   std::unordered_map<std::string, std::string> connection_host_names_;
   std::unordered_set<std::string> codec_status_controllers_;

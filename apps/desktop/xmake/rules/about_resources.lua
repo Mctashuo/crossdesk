@@ -50,6 +50,13 @@ rule("crossdesk.about_resources")
         }}
         if target:is_plat("macosx") then
             table.insert(components, {
+                id = "libaspl", name = "libASPL", version = "633e0f70203e", license = "MIT",
+                sourceURL = "https://github.com/gavv/libASPL/tree/633e0f70203edd87d320fc5a3cae901e1363aac5",
+                documents = {{title = "MIT", text = read("deps/thirdparty/libaspl/LICENSE")},
+                    {title = "Apple (2012)", text = read("deps/thirdparty/libaspl/LICENSE.apple2012")},
+                    {title = "Apple (2020)", text = read("deps/thirdparty/libaspl/LICENSE.apple2020")}}
+            })
+            table.insert(components, {
                 id = "snug", name = "Snug (virtual display)", version = "2.8.0",
                 license = "MIT", sourceURL = "https://github.com/zephyr4123/snug/tree/v2.8.0",
                 documents = {{title = "MIT", text = read("apps/desktop/resources/macos/Snug-LICENSE.txt")}}

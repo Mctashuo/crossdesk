@@ -36,6 +36,7 @@ void ApplyServerStrings(const Component& component, int language_index) {
   strings.set_disconnect_all(Text(localization::server_disconnect_all[language]));
   strings.set_confirm_disconnect(Text(localization::server_confirm_disconnect[language]));
   strings.set_cancel(Text(localization::cancel[language]));
+  strings.set_turn_off_microphone(Text(localization::microphone_turn_off_short[language]));
 }
 
 inline int ApplyMainWindowStrings(
@@ -231,6 +232,23 @@ inline int ApplyMainWindowStrings(
       Text(localization::windows_service_setup_title[language]));
   strings.set_service_setup_message(
       Text(localization::windows_service_setup_message[language]));
+  strings.set_microphone_allow(Text(localization::microphone_allow[language]));
+  strings.set_microphone_allow_hint(Text(localization::microphone_allow_hint[language]));
+  strings.set_microphone_need_component(Text(localization::microphone_need_component[language]));
+  strings.set_microphone_component_installed(
+      Text(localization::microphone_component_installed[language]));
+  strings.set_microphone_component_missing(
+      Text(localization::microphone_component_missing[language]));
+  strings.set_microphone_uninstall(Text(localization::microphone_uninstall[language]));
+  strings.set_microphone_installing(Text(localization::microphone_installing[language]));
+  strings.set_microphone_uninstalling(Text(localization::microphone_uninstalling[language]));
+  strings.set_microphone_install_title(Text(localization::microphone_install_title[language]));
+  strings.set_microphone_install_message(
+      Text(localization::microphone_install_message[language]));
+  strings.set_microphone_uninstall_title(
+      Text(localization::microphone_uninstall_title[language]));
+  strings.set_microphone_uninstall_message(
+      Text(localization::microphone_uninstall_message[language]));
   strings.set_service_settings_label(
       Text(localization::windows_service_settings_label[language]));
   strings.set_install_service(
@@ -303,6 +321,11 @@ inline int ApplyStreamWindowStrings(
       Text(localization::video_priority_balanced[language]));
   strings.set_audio(Text(localization::audio_capture[language]));
   strings.set_mute(Text(localization::mute[language]));
+  strings.set_microphone_on(Text(localization::microphone_turn_on[language]));
+  strings.set_microphone_off(Text(localization::microphone_turn_off[language]));
+  strings.set_microphone_starting(Text(localization::microphone_starting[language]));
+  strings.set_open_settings(Text(localization::microphone_open_settings[language]));
+  strings.set_got_it(Text(localization::remote_update_dismiss[language]));
   strings.set_select_file(Text(localization::select_file[language]));
   strings.set_show_stats(
       Text(localization::show_net_traffic_stats[language]));

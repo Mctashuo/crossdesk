@@ -50,6 +50,9 @@ void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   std::lock_guard delivery_lock(audio_delivery_mutex_);
   props->audio_capture_button_pressed_ = false;
   props->audio_allowed_ = false;
+#ifdef __APPLE__
+  if (props->microphone_playback_) props->microphone_playback_->DiscardPlayback();
+#endif
   devices_.ClearAudio(props->remote_id_);
   // Capable peers stop sending to this controller on the next subscription;
   // old peers remain muted by the local receive gate above.
@@ -208,9 +211,13 @@ void GuiRuntime::HandleServerControllerDisconnected(
 
   bool has_connected_controller = false;
   std::string remaining_controller_id;
+  MicrophoneUpdate microphone_update;
   {
     std::unique_lock lock(connection_status_mutex_);
     connection_status_.erase(remote_id);
+#ifdef __APPLE__
+    microphone_update = microphone_.OnDisconnect(remote_id);
+#endif
     incoming_controllers_changed_ = true;
     preview_subscriptions_.Remove(remote_id);
     disconnect_lock_.Disconnected(remote_id,
@@ -241,6 +248,7 @@ void GuiRuntime::HandleServerControllerDisconnected(
       if (managed_host_frontend_) privacy_.CaptureChanged(false);
     }
   }
+  DeliverMicrophoneUpdate(microphone_update);
   clipboard_.ForgetWeb(remote_id);
   if (has_connected_controller) {
     remote_client_id_ = remaining_controller_id;
@@ -356,6 +364,9 @@ int GuiRuntime::ForceSignalReconnect(bool register_device) {
 
 void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
   if (!props) return;
+#ifdef __APPLE__
+  StopControllerMicrophone(*props);
+#endif
   if (props->lan_session_ && !props->lan_session_->closing) {
     if (lan_) lan_->Close(props->lan_session_);
     return;
@@ -783,6 +794,9 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
           MiniRtcAddVideoStream(props->peer_, stream_id.c_str());
         }
         MiniRtcAddAudioStream(props->peer_, props->audio_label_.c_str());
+#ifdef __APPLE__
+        MiniRtcAddAudioStream(props->peer_, kMicAudioStream);
+#endif
         MiniRtcAddDataStream(props->peer_, props->data_label_.c_str(), false);
         MiniRtcAddDataStream(props->peer_, props->mouse_label_.c_str(), true);
         MiniRtcAddDataStream(props->peer_, props->keyboard_label_.c_str(), true);

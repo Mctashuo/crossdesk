@@ -503,6 +503,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"信任此设备", {"信任此设备", "Trust this device", "Доверять устройству", "信任此裝置", "このデバイスを信頼", "이 기기 신뢰", "Diesem Gerät vertrauen", "Faire confiance à cet appareil", "Confiar en este dispositivo", "Confiar neste dispositivo", "Bu cihaza güven", "סימון המכשיר כמהימן"}},
   {"移除信任", {"移除信任", "Remove trust", "Отозвать доверие", "移除信任", "信頼を解除", "신뢰 해제", "Vertrauen entfernen", "Retirer la confiance", "Retirar confianza", "Remover confiança", "Güveni kaldır", "הסרת האמון"}},
   {"无法读取设备身份或可信列表，请修复后再启用。", {"无法读取设备身份或可信列表，请修复后再启用。", "Could not load the device identity or trusted list. Repair the local data before enabling this restriction.", "Не удалось загрузить идентификатор устройства или список доверия. Восстановите локальные данные перед включением ограничения.", "無法讀取裝置身分或可信清單，請修復後再啟用。", "デバイス情報または信頼リストを読み込めません。ローカルデータを修復してから制限を有効にしてください。", "기기 ID 또는 신뢰 목록을 불러올 수 없습니다. 로컬 데이터를 복구한 후 제한을 켜세요.", "Geräteidentität oder Vertrauensliste konnte nicht geladen werden. Lokale Daten vor dem Aktivieren reparieren.", "Impossible de charger l’identité ou la liste de confiance. Réparez les données locales avant d’activer la restriction.", "No se pudo cargar la identidad o la lista de confianza. Repara los datos locales antes de activar la restricción.", "Não foi possível carregar a identidade ou a lista confiável. Repare os dados locais antes de ativar a restrição.", "Cihaz kimliği veya güvenilen cihaz listesi okunamadı. Bu kısıtlamayı açmadan önce yerel verileri onarın.", "לא ניתן לטעון את זהות המכשיר או את רשימת המכשירים המהימנים. צריך לתקן את הנתונים המקומיים לפני הפעלת ההגבלה."}},
+  {"无法保存麦克风设置，请重试。", {"无法保存麦克风设置，请重试。", "Could not save microphone settings. Try again.", "Не удалось сохранить настройки микрофона. Повторите попытку.", "無法儲存麥克風設定，請重試。", "マイク設定を保存できませんでした。もう一度お試しください。", "마이크 설정을 저장할 수 없습니다. 다시 시도해 주세요.", "Die Mikrofoneinstellungen konnten nicht gespeichert werden. Bitte erneut versuchen.", "Impossible d’enregistrer les paramètres du microphone. Réessayez.", "No se pudo guardar la configuración del micrófono. Inténtalo de nuevo.", "Não foi possível salvar as configurações do microfone. Tente novamente.", "Mikrofon ayarları kaydedilemedi. Lütfen tekrar deneyin.", "לא ניתן לשמור את הגדרות המיקרופון. נסו שוב."}},
   {"无法保存可信设备设置，请重试。", {"无法保存可信设备设置，请重试。", "Could not save trusted device settings. Try again.", "Не удалось сохранить настройки доверенных устройств. Повторите попытку.", "無法儲存可信裝置設定，請重試。", "信頼済みデバイスの設定を保存できません。再試行してください。", "신뢰하는 기기 설정을 저장할 수 없습니다. 다시 시도하세요.", "Einstellungen für vertrauenswürdige Geräte konnten nicht gespeichert werden. Erneut versuchen.", "Impossible d’enregistrer les paramètres de confiance. Réessayez.", "No se pudo guardar la configuración de confianza. Inténtalo de nuevo.", "Não foi possível salvar as configurações de confiança. Tente novamente.", "Güvenilen cihaz ayarları kaydedilemedi. Tekrar deneyin.", "לא ניתן לשמור את הגדרות המכשירים המהימנים. נסו שוב."}},
   {"粘贴", {"粘贴", "Paste", "Вставить", "貼上", "貼り付け", "붙여넣기", "Einfügen", "Coller", "Pegar", "Colar", "Yapıştır", "הדבקה"}},
   {"粘贴控制端的配对信息", {"粘贴控制端的配对信息", "Paste the controller’s pairing information", "Вставьте данные сопряжения управляющего устройства", "貼上控制端的配對資訊", "操作側のペアリング情報を貼り付け", "제어 장치의 페어링 정보 붙여넣기", "Kopplungsdaten des steuernden Geräts einfügen", "Collez les informations d’association de l’appareil de contrôle", "Pegue la información de emparejamiento del dispositivo de control", "Cole as informações de pareamento do dispositivo controlador", "Denetleyen cihazın eşleştirme bilgilerini yapıştırın", "הדביקו את פרטי הצימוד של המכשיר השולט"}},
@@ -606,6 +607,44 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"后台主机离线", {"后台主机离线", "Background host offline", "Фоновый хост не в сети", "背景主機離線", "バックグラウンドホストはオフラインです", "백그라운드 호스트 오프라인", "Hintergrundhost offline", "Hôte en arrière-plan hors ligne", "Host en segundo plano sin conexión", "Host em segundo plano offline", "Arka plan ana makinesi çevrimdışı", "המארח ברקע אינו מחובר"}},
   {"正在获取后台主机状态", {"正在获取后台主机状态", "Checking background host status", "Проверка состояния фонового хоста", "正在取得背景主機狀態", "バックグラウンドホストの状態を確認中", "백그라운드 호스트 상태 확인 중", "Status des Hintergrundhosts wird abgefragt", "Vérification de l’état de l’hôte en arrière-plan", "Consultando el estado del host en segundo plano", "Verificando o estado do host em segundo plano", "Arka plan ana makinesinin durumu denetleniyor", "בודק את מצב המארח ברקע"}},
   {"后台主机位于其他 Windows 会话", {"后台主机位于其他 Windows 会话", "The background host is in another Windows session", "Фоновый хост работает в другом сеансе Windows", "背景主機位於其他 Windows 工作階段", "バックグラウンドホストは別の Windows セッションで実行されています", "백그라운드 호스트가 다른 Windows 세션에서 실행 중입니다", "Der Hintergrundhost läuft in einer anderen Windows-Sitzung", "L’hôte en arrière-plan s’exécute dans une autre session Windows", "El host en segundo plano está en otra sesión de Windows", "O host em segundo plano está em outra sessão do Windows", "Arka plan ana makinesi başka bir Windows oturumunda çalışıyor", "המארח ברקע פועל בהפעלת Windows אחרת"}},
+  {"开启麦克风", {"开启麦克风", "Turn on microphone", "Включить микрофон", "開啟麥克風", "マイクをオン", "마이크 켜기", "Mikrofon einschalten", "Activer le micro", "Activar micrófono", "Ativar microfone", "Mikrofonu aç", "הפעלת מיקרופון"}},
+  {"关闭麦克风", {"关闭麦克风", "Turn off microphone", "Выключить микрофон", "關閉麥克風", "マイクをオフ", "마이크 끄기", "Mikrofon ausschalten", "Désactiver le micro", "Desactivar micrófono", "Desativar microfone", "Mikrofonu kapat", "כיבוי מיקרופון"}},
+  {"正在开启麦克风…", {"正在开启麦克风…", "Starting microphone…", "Включение микрофона…", "正在開啟麥克風…", "マイクをオンにしています…", "마이크를 켜는 중…", "Mikrofon wird eingeschaltet…", "Activation du micro…", "Activando micrófono…", "Ativando microfone…", "Mikrofon açılıyor…", "מפעיל מיקרופון…"}},
+  {"对方不支持麦克风", {"对方不支持麦克风", "Remote device doesn’t support microphone", "Удалённое устройство не поддерживает микрофон", "對方不支援麥克風", "相手はマイクに未対応です", "상대 기기가 마이크를 지원하지 않음", "Gegenstelle unterstützt kein Mikrofon", "L’appareil distant ne prend pas en charge le micro", "El equipo remoto no admite micrófono", "O dispositivo remoto não suporta microfone", "Uzak cihaz mikrofonu desteklemiyor", "המכשיר המרוחק אינו תומך במיקרופון"}},
+  {"对方未允许使用麦克风", {"对方未允许使用麦克风", "Microphone not allowed on remote device", "Микрофон не разрешён на удалённом устройстве", "對方未允許使用麥克風", "相手がマイクを許可していません", "상대가 마이크를 허용하지 않음", "Mikrofon auf der Gegenstelle nicht erlaubt", "Micro non autorisé sur l’appareil distant", "Micrófono no permitido en el equipo remoto", "Microfone não permitido no dispositivo remoto", "Uzak cihazda mikrofona izin verilmiyor", "המיקרופון אינו מורשה במכשיר המרוחק"}},
+  {"未获得麦克风权限", {"未获得麦克风权限", "Microphone permission required", "Нужен доступ к микрофону", "未取得麥克風權限", "マイクへのアクセス許可が必要です", "마이크 권한이 필요함", "Mikrofonberechtigung erforderlich", "Autorisation du micro requise", "Se requiere permiso de micrófono", "Permissão do microfone necessária", "Mikrofon izni gerekli", "נדרשת הרשאת מיקרופון"}},
+  {"对方未安装麦克风组件", {"对方未安装麦克风组件", "Microphone component not installed", "Компонент микрофона не установлен", "對方未安裝麥克風元件", "相手にマイクコンポーネントがありません", "상대에 마이크 구성 요소가 설치되지 않음", "Mikrofonkomponente nicht installiert", "Composant micro non installé", "Componente de micrófono no instalado", "Componente de microfone não instalado", "Mikrofon bileşeni yüklü değil", "רכיב המיקרופון אינו מותקן"}},
+  {"{0} 正在占用对方麦克风", {"{0} 正在占用对方麦克风", "In use by {0}", "Используется: {0}", "{0} 正在佔用對方麥克風", "{0} が使用中", "{0} 님이 사용 중", "Verwendet von {0}", "Utilisé par {0}", "En uso por {0}", "Em uso por {0}", "{0} kullanıyor", "בשימוש על ידי {0}"}},
+  {"对方麦克风已被占用", {"对方麦克风已被占用", "Remote microphone in use", "Удалённый микрофон занят", "對方麥克風已被佔用", "相手のマイクは使用中です", "상대 마이크가 사용 중", "Mikrofon der Gegenstelle belegt", "Micro distant déjà utilisé", "Micrófono remoto en uso", "Microfone remoto em uso", "Uzak mikrofon kullanımda", "המיקרופון המרוחק בשימוש"}},
+  {"未获得麦克风权限，请在系统设置中允许 CrossDesk。", {"未获得麦克风权限，请在系统设置中允许 CrossDesk。", "Microphone access is off. Allow CrossDesk in System Settings.", "Доступ к микрофону выключен. Разрешите CrossDesk в Системных настройках.", "未取得麥克風權限，請在系統設定中允許 CrossDesk。", "マイクへのアクセスがオフです。システム設定で CrossDesk を許可してください。", "마이크 접근이 꺼져 있습니다. 시스템 설정에서 CrossDesk를 허용하세요.", "Der Mikrofonzugriff ist aus. Erlaube CrossDesk in den Systemeinstellungen.", "L’accès au micro est désactivé. Autorisez CrossDesk dans les Réglages Système.", "El acceso al micrófono está desactivado. Permite CrossDesk en Ajustes del Sistema.", "O acesso ao microfone está desativado. Permita o CrossDesk nos Ajustes do Sistema.", "Mikrofon erişimi kapalı. Sistem Ayarları’nda CrossDesk’e izin verin.", "הגישה למיקרופון כבויה. אפשרו את CrossDesk בהגדרות המערכת."}},
+  {"对方未允许使用麦克风，请在对方 CrossDesk 设置中开启。", {"对方未允许使用麦克风，请在对方 CrossDesk 设置中开启。", "Remote microphone input is off. Enable it in CrossDesk Settings on the remote Mac.", "Удалённый ввод с микрофона выключен. Включите его в настройках CrossDesk на удалённом Mac.", "對方未允許使用麥克風，請在對方 CrossDesk 設定中開啟。", "相手のリモートマイク入力がオフです。相手の Mac の CrossDesk 設定でオンにしてください。", "상대의 원격 마이크 입력이 꺼져 있습니다. 상대 Mac의 CrossDesk 설정에서 켜세요.", "Der Remote-Mikrofoneingang ist aus. Aktiviere ihn in den CrossDesk-Einstellungen auf dem entfernten Mac.", "L’entrée micro à distance est désactivée. Activez-la dans les réglages CrossDesk du Mac distant.", "La entrada de micrófono remota está desactivada. Actívala en los ajustes de CrossDesk del Mac remoto.", "A entrada de microfone remota está desativada. Ative-a nos ajustes do CrossDesk no Mac remoto.", "Uzak mikrofon girişi kapalı. Uzak Mac’teki CrossDesk ayarlarından açın.", "קלט מיקרופון מרוחק כבוי. הפעילו אותו בהגדרות CrossDesk ב-Mac המרוחק."}},
+  {"对方未安装麦克风组件，请在对方 CrossDesk 设置中安装。", {"对方未安装麦克风组件，请在对方 CrossDesk 设置中安装。", "Microphone component isn’t installed on the remote Mac. Install it in CrossDesk Settings there.", "На удалённом Mac не установлен компонент микрофона. Установите его в настройках CrossDesk на нём.", "對方未安裝麥克風元件，請在對方 CrossDesk 設定中安裝。", "相手の Mac にマイクコンポーネントがありません。相手の CrossDesk 設定でインストールしてください。", "상대 Mac에 마이크 구성 요소가 설치되어 있지 않습니다. 상대의 CrossDesk 설정에서 설치하세요.", "Auf dem entfernten Mac ist die Mikrofonkomponente nicht installiert. Installiere sie dort in den CrossDesk-Einstellungen.", "Le composant micro n’est pas installé sur le Mac distant. Installez-le dans ses réglages CrossDesk.", "El componente de micrófono no está instalado en el Mac remoto. Instálalo en los ajustes de CrossDesk de ese equipo.", "O componente de microfone não está instalado no Mac remoto. Instale-o nos ajustes do CrossDesk desse Mac.", "Uzak Mac’te mikrofon bileşeni yüklü değil. Oradaki CrossDesk ayarlarından yükleyin.", "רכיב המיקרופון אינו מותקן ב-Mac המרוחק. התקינו אותו בהגדרות CrossDesk שם."}},
+  {"{0} 正在占用对方麦克风。", {"{0} 正在占用对方麦克风。", "{0} is using the remote microphone.", "{0} использует удалённый микрофон.", "{0} 正在佔用對方麥克風。", "{0} が相手のマイクを使用中です。", "{0} 님이 상대 마이크를 사용 중입니다.", "{0} verwendet das Mikrofon der Gegenstelle.", "{0} utilise le micro distant.", "{0} está usando el micrófono remoto.", "{0} está usando o microfone remoto.", "{0} uzak mikrofonu kullanıyor.", "{0} משתמש/ת במיקרופון המרוחק."}},
+  {"其他控制端正在占用对方麦克风。", {"其他控制端正在占用对方麦克风。", "Another controller is using the remote microphone.", "Удалённый микрофон использует другой контроллер.", "其他控制端正在佔用對方麥克風。", "別のコントローラーが相手のマイクを使用中です。", "다른 제어 기기가 상대 마이크를 사용 중입니다.", "Ein anderer Controller verwendet das Mikrofon der Gegenstelle.", "Un autre contrôleur utilise le micro distant.", "Otro controlador está usando el micrófono remoto.", "Outro controlador está usando o microfone remoto.", "Uzak mikrofonu başka bir denetleyici kullanıyor.", "בקר אחר משתמש במיקרופון המרוחק."}},
+  {"未检测到可用麦克风，请检查本机音频设备。", {"未检测到可用麦克风，请检查本机音频设备。", "No microphone found. Check your audio device.", "Микрофон не найден. Проверьте аудиоустройство.", "未偵測到可用麥克風，請檢查本機音訊裝置。", "マイクが見つかりません。オーディオデバイスを確認してください。", "마이크를 찾을 수 없습니다. 오디오 장치를 확인하세요.", "Kein Mikrofon gefunden. Prüfe dein Audiogerät.", "Aucun micro trouvé. Vérifiez votre appareil audio.", "No se encontró ningún micrófono. Revisa tu dispositivo de audio.", "Nenhum microfone encontrado. Verifique seu dispositivo de áudio.", "Mikrofon bulunamadı. Ses cihazınızı kontrol edin.", "לא נמצא מיקרופון. בדקו את התקן השמע."}},
+  {"无法开启麦克风，请重试。", {"无法开启麦克风，请重试。", "Couldn’t start microphone. Try again.", "Не удалось включить микрофон. Повторите попытку.", "無法開啟麥克風，請重試。", "マイクをオンにできませんでした。もう一度お試しください。", "마이크를 켤 수 없습니다. 다시 시도하세요.", "Mikrofon konnte nicht eingeschaltet werden. Versuche es erneut.", "Impossible d’activer le micro. Réessayez.", "No se pudo activar el micrófono. Inténtalo de nuevo.", "Não foi possível ativar o microfone. Tente novamente.", "Mikrofon açılamadı. Tekrar deneyin.", "לא ניתן להפעיל את המיקרופון. נסו שוב."}},
+  {"对方已关闭你的麦克风。", {"对方已关闭你的麦克风。", "The remote user turned off your microphone.", "Удалённый пользователь выключил ваш микрофон.", "對方已關閉你的麥克風。", "相手があなたのマイクをオフにしました。", "상대가 내 마이크를 껐습니다.", "Die Gegenstelle hat dein Mikrofon ausgeschaltet.", "L’utilisateur distant a désactivé votre micro.", "El usuario remoto desactivó tu micrófono.", "O usuário remoto desativou seu microfone.", "Uzak kullanıcı mikrofonunuzu kapattı.", "המשתמש המרוחק כיבה את המיקרופון שלך."}},
+  {"麦克风已开启。在对方软件中将麦克风设为“CrossDesk Microphone”即可使用。", {"麦克风已开启。在对方软件中将麦克风设为“CrossDesk Microphone”即可使用。", "Microphone is on. Select “CrossDesk Microphone” as the input in apps on the remote Mac.", "Микрофон включён. Выберите «CrossDesk Microphone» как вход в приложениях на удалённом Mac.", "麥克風已開啟。在對方軟體中將麥克風設為「CrossDesk Microphone」即可使用。", "マイクがオンになりました。相手の Mac のアプリで入力に「CrossDesk Microphone」を選んでください。", "마이크가 켜졌습니다. 상대 Mac의 앱에서 입력으로 “CrossDesk Microphone”을 선택하세요.", "Mikrofon ist an. Wähle in Apps auf dem entfernten Mac „CrossDesk Microphone“ als Eingang.", "Le micro est activé. Choisissez « CrossDesk Microphone » comme entrée dans les apps du Mac distant.", "El micrófono está activado. Elige “CrossDesk Microphone” como entrada en las apps del Mac remoto.", "O microfone está ativado. Escolha “CrossDesk Microphone” como entrada nos apps do Mac remoto.", "Mikrofon açık. Uzak Mac’teki uygulamalarda giriş olarak “CrossDesk Microphone”u seçin.", "המיקרופון פועל. בחרו “CrossDesk Microphone” כקלט באפליקציות ב-Mac המרוחק."}},
+  {"允许远程麦克风输入", {"允许远程麦克风输入", "Allow remote microphone input", "Разрешить удалённый ввод с микрофона", "允許遠端麥克風輸入", "リモートマイク入力を許可", "원격 마이크 입력 허용", "Remote-Mikrofoneingang erlauben", "Autoriser l’entrée micro à distance", "Permitir entrada de micrófono remota", "Permitir entrada de microfone remota", "Uzak mikrofon girişine izin ver", "אפשר קלט מיקרופון מרוחק"}},
+  {"对方可将麦克风声音输入本机的“CrossDesk Microphone”，供会议或录音软件选用。", {"对方可将麦克风声音输入本机的“CrossDesk Microphone”，供会议或录音软件选用。", "Lets controllers send their microphone to “CrossDesk Microphone” on this Mac for meetings and recording.", "Позволяет контроллерам передавать звук микрофона в «CrossDesk Microphone» на этом Mac для встреч и записи.", "對方可將麥克風聲音輸入本機的「CrossDesk Microphone」，供會議或錄音軟體選用。", "相手のマイク音声をこの Mac の「CrossDesk Microphone」に入力し、会議や録音アプリで使えます。", "상대가 마이크 소리를 이 Mac의 “CrossDesk Microphone”으로 보내 회의·녹음 앱에서 쓸 수 있습니다.", "Controller können ihr Mikrofon an „CrossDesk Microphone“ auf diesem Mac senden – für Meetings und Aufnahmen.", "Les contrôleurs peuvent envoyer leur micro vers « CrossDesk Microphone » sur ce Mac pour les réunions et l’enregistrement.", "Permite a los controladores enviar su micrófono a “CrossDesk Microphone” en este Mac para reuniones y grabación.", "Permite que controladores enviem o microfone para “CrossDesk Microphone” neste Mac para reuniões e gravação.", "Denetleyicilerin mikrofonunu bu Mac’teki “CrossDesk Microphone”a göndermesine izin verir; toplantı ve kayıt için.", "מאפשר לבקרים לשלוח את המיקרופון שלהם אל “CrossDesk Microphone” ב-Mac זה לפגישות ולהקלטה."}},
+  {"请先安装下方的麦克风组件。", {"请先安装下方的麦克风组件。", "Install the microphone component below to use this.", "Чтобы использовать функцию, установите компонент микрофона ниже.", "請先安裝下方的麥克風元件。", "使うには下のマイクコンポーネントをインストールしてください。", "사용하려면 아래 마이크 구성 요소를 설치하세요.", "Installiere dazu unten die Mikrofonkomponente.", "Installez le composant micro ci-dessous pour l’utiliser.", "Instala el componente de micrófono de abajo para usarlo.", "Instale o componente de microfone abaixo para usar.", "Kullanmak için aşağıdaki mikrofon bileşenini yükleyin.", "כדי להשתמש, התקינו את רכיב המיקרופון שלמטה."}},
+  {"麦克风组件 · 已安装", {"麦克风组件 · 已安装", "Microphone component · Installed", "Компонент микрофона · Установлен", "麥克風元件 · 已安裝", "マイクコンポーネント · インストール済み", "마이크 구성 요소 · 설치됨", "Mikrofonkomponente · Installiert", "Composant micro · Installé", "Componente de micrófono · Instalado", "Componente de microfone · Instalado", "Mikrofon bileşeni · Yüklü", "רכיב מיקרופון · מותקן"}},
+  {"麦克风组件 · 未安装", {"麦克风组件 · 未安装", "Microphone component · Not installed", "Компонент микрофона · Не установлен", "麥克風元件 · 未安裝", "マイクコンポーネント · 未インストール", "마이크 구성 요소 · 설치 안 됨", "Mikrofonkomponente · Nicht installiert", "Composant micro · Non installé", "Componente de micrófono · No instalado", "Componente de microfone · Não instalado", "Mikrofon bileşeni · Yüklü değil", "רכיב מיקרופון · לא מותקן"}},
+  {"卸载", {"卸载", "Uninstall", "Удалить", "解除安裝", "アンインストール", "제거", "Deinstallieren", "Désinstaller", "Desinstalar", "Desinstalar", "Kaldır", "הסרה"}},
+  {"安装中…", {"安装中…", "Installing…", "Установка…", "安裝中…", "インストール中…", "설치 중…", "Wird installiert…", "Installation…", "Instalando…", "Instalando…", "Yükleniyor…", "מתקין…"}},
+  {"卸载中…", {"卸载中…", "Uninstalling…", "Удаление…", "解除安裝中…", "アンインストール中…", "제거 중…", "Wird deinstalliert…", "Désinstallation…", "Desinstalando…", "Desinstalando…", "Kaldırılıyor…", "מסיר…"}},
+  {"安装麦克风组件", {"安装麦克风组件", "Install microphone component", "Установка компонента микрофона", "安裝麥克風元件", "マイクコンポーネントをインストール", "마이크 구성 요소 설치", "Mikrofonkomponente installieren", "Installer le composant micro", "Instalar componente de micrófono", "Instalar componente de microfone", "Mikrofon bileşenini yükle", "התקנת רכיב מיקרופון"}},
+  {"将在本机添加虚拟设备“CrossDesk Microphone”。需输入管理员密码，期间系统声音会中断约 1 秒。", {"将在本机添加虚拟设备“CrossDesk Microphone”。需输入管理员密码，期间系统声音会中断约 1 秒。", "Adds the “CrossDesk Microphone” virtual device to this Mac. Requires your administrator password; system audio will pause for about 1 second.", "На этот Mac будет добавлено виртуальное устройство «CrossDesk Microphone». Потребуется пароль администратора; системный звук прервётся примерно на 1 секунду.", "將在本機新增虛擬裝置「CrossDesk Microphone」。需輸入管理員密碼，期間系統聲音會中斷約 1 秒。", "この Mac に仮想デバイス「CrossDesk Microphone」を追加します。管理者パスワードが必要で、その間システムの音声が約 1 秒途切れます。", "이 Mac에 가상 장치 “CrossDesk Microphone”을 추가합니다. 관리자 암호가 필요하며 그동안 시스템 소리가 약 1초 끊깁니다.", "Fügt diesem Mac das virtuelle Gerät „CrossDesk Microphone“ hinzu. Erfordert dein Administratorpasswort; der Systemton setzt etwa 1 Sekunde aus.", "Ajoute l’appareil virtuel « CrossDesk Microphone » à ce Mac. Votre mot de passe administrateur est requis ; le son du système sera coupé environ 1 seconde.", "Añade el dispositivo virtual “CrossDesk Microphone” a este Mac. Requiere tu contraseña de administrador; el audio del sistema se pausará alrededor de 1 segundo.", "Adiciona o dispositivo virtual “CrossDesk Microphone” a este Mac. Requer sua senha de administrador; o áudio do sistema pausará por cerca de 1 segundo.", "Bu Mac’e “CrossDesk Microphone” sanal cihazını ekler. Yönetici parolanız gerekir; sistem sesi yaklaşık 1 saniye kesilir.", "מוסיף ל-Mac זה את ההתקן הווירטואלי “CrossDesk Microphone”. נדרשת סיסמת מנהל; שמע המערכת ייעצר לכשנייה."}},
+  {"卸载麦克风组件？", {"卸载麦克风组件？", "Uninstall microphone component?", "Удалить компонент микрофона?", "解除安裝麥克風元件？", "マイクコンポーネントをアンインストールしますか？", "마이크 구성 요소를 제거할까요?", "Mikrofonkomponente deinstallieren?", "Désinstaller le composant micro ?", "¿Desinstalar el componente de micrófono?", "Desinstalar o componente de microfone?", "Mikrofon bileşeni kaldırılsın mı?", "להסיר את רכיב המיקרופון?"}},
+  {"将移除“CrossDesk Microphone”，远程将无法输入麦克风声音。需输入管理员密码，期间系统声音会中断约 1 秒。", {"将移除“CrossDesk Microphone”，远程将无法输入麦克风声音。需输入管理员密码，期间系统声音会中断约 1 秒。", "Removes “CrossDesk Microphone” and disables remote microphone input. Requires your administrator password; system audio will pause for about 1 second.", "«CrossDesk Microphone» будет удалён, удалённый ввод с микрофона станет недоступен. Потребуется пароль администратора; системный звук прервётся примерно на 1 секунду.", "將移除「CrossDesk Microphone」，遠端將無法輸入麥克風聲音。需輸入管理員密碼，期間系統聲音會中斷約 1 秒。", "「CrossDesk Microphone」を削除し、リモートマイク入力が使えなくなります。管理者パスワードが必要で、その間システムの音声が約 1 秒途切れます。", "“CrossDesk Microphone”을 제거하며 원격 마이크 입력을 쓸 수 없게 됩니다. 관리자 암호가 필요하며 그동안 시스템 소리가 약 1초 끊깁니다.", "Entfernt „CrossDesk Microphone“ und deaktiviert den Remote-Mikrofoneingang. Erfordert dein Administratorpasswort; der Systemton setzt etwa 1 Sekunde aus.", "Supprime « CrossDesk Microphone » et désactive l’entrée micro à distance. Votre mot de passe administrateur est requis ; le son du système sera coupé environ 1 seconde.", "Elimina “CrossDesk Microphone” y desactiva la entrada de micrófono remota. Requiere tu contraseña de administrador; el audio del sistema se pausará alrededor de 1 segundo.", "Remove “CrossDesk Microphone” e desativa a entrada de microfone remota. Requer sua senha de administrador; o áudio do sistema pausará por cerca de 1 segundo.", "“CrossDesk Microphone” kaldırılır ve uzak mikrofon girişi devre dışı kalır. Yönetici parolanız gerekir; sistem sesi yaklaşık 1 saniye kesilir.", "מסיר את “CrossDesk Microphone” ומשבית קלט מיקרופון מרוחק. נדרשת סיסמת מנהל; שמע המערכת ייעצר לכשנייה."}},
+  {"麦克风组件已安装", {"麦克风组件已安装", "Microphone component installed", "Компонент микрофона установлен", "麥克風元件已安裝", "マイクコンポーネントをインストールしました", "마이크 구성 요소가 설치됨", "Mikrofonkomponente installiert", "Composant micro installé", "Componente de micrófono instalado", "Componente de microfone instalado", "Mikrofon bileşeni yüklendi", "רכיב המיקרופון הותקן"}},
+  {"麦克风组件已卸载", {"麦克风组件已卸载", "Microphone component uninstalled", "Компонент микрофона удалён", "麥克風元件已解除安裝", "マイクコンポーネントをアンインストールしました", "마이크 구성 요소가 제거됨", "Mikrofonkomponente deinstalliert", "Composant micro désinstallé", "Componente de micrófono desinstalado", "Componente de microfone desinstalado", "Mikrofon bileşeni kaldırıldı", "רכיב המיקרופון הוסר"}},
+  {"安装失败，请重试。", {"安装失败，请重试。", "Installation failed. Try again.", "Не удалось установить. Повторите попытку.", "安裝失敗，請重試。", "インストールできませんでした。もう一度お試しください。", "설치하지 못했습니다. 다시 시도하세요.", "Installation fehlgeschlagen. Versuche es erneut.", "Échec de l’installation. Réessayez.", "La instalación falló. Inténtalo de nuevo.", "Falha na instalação. Tente novamente.", "Yükleme başarısız. Tekrar deneyin.", "ההתקנה נכשלה. נסו שוב."}},
+  {"卸载失败，请重试。", {"卸载失败，请重试。", "Uninstallation failed. Try again.", "Не удалось удалить. Повторите попытку.", "解除安裝失敗，請重試。", "アンインストールできませんでした。もう一度お試しください。", "제거하지 못했습니다. 다시 시도하세요.", "Deinstallation fehlgeschlagen. Versuche es erneut.", "Échec de la désinstallation. Réessayez.", "La desinstalación falló. Inténtalo de nuevo.", "Falha na desinstalação. Tente novamente.", "Kaldırma başarısız. Tekrar deneyin.", "ההסרה נכשלה. נסו שוב."}},
+  {"{0} 正在使用麦克风，请先关闭后再卸载。", {"{0} 正在使用麦克风，请先关闭后再卸载。", "{0} is using the microphone. Turn it off before uninstalling.", "{0} использует микрофон. Выключите его перед удалением.", "{0} 正在使用麥克風，請先關閉後再解除安裝。", "{0} がマイクを使用中です。オフにしてからアンインストールしてください。", "{0} 님이 마이크를 사용 중입니다. 끈 뒤 제거하세요.", "{0} verwendet das Mikrofon. Schalte es vor dem Deinstallieren aus.", "{0} utilise le micro. Désactivez-le avant de désinstaller.", "{0} está usando el micrófono. Desactívalo antes de desinstalar.", "{0} está usando o microfone. Desative-o antes de desinstalar.", "{0} mikrofonu kullanıyor. Kaldırmadan önce kapatın.", "{0} משתמש/ת במיקרופון. כבו אותו לפני ההסרה."}},
+  {"当前正在使用麦克风，请先关闭后再卸载。", {"当前正在使用麦克风，请先关闭后再卸载。", "Microphone is in use. Turn it off before uninstalling.", "Микрофон используется. Выключите его перед удалением.", "目前正在使用麥克風，請先關閉後再解除安裝。", "マイクを使用中です。オフにしてからアンインストールしてください。", "마이크를 사용 중입니다. 끈 뒤 제거하세요.", "Das Mikrofon wird verwendet. Schalte es vor dem Deinstallieren aus.", "Le micro est utilisé. Désactivez-le avant de désinstaller.", "El micrófono está en uso. Desactívalo antes de desinstalar.", "O microfone está em uso. Desative-o antes de desinstalar.", "Mikrofon kullanımda. Kaldırmadan önce kapatın.", "המיקרופון בשימוש. כבו אותו לפני ההסרה."}},
+  {"{0} 正在使用麦克风", {"{0} 正在使用麦克风", "{0} is using microphone", "{0} использует микрофон", "{0} 正在使用麥克風", "{0} がマイクを使用中", "{0} 님이 마이크 사용 중", "{0} verwendet das Mikrofon", "{0} utilise le micro", "{0} está usando el micrófono", "{0} está usando o microfone", "{0} mikrofonu kullanıyor", "{0} משתמש/ת במיקרופון"}},
+  {"控制端正在使用麦克风", {"控制端正在使用麦克风", "Controller is using microphone", "Контроллер использует микрофон", "控制端正在使用麥克風", "コントローラーがマイクを使用中", "제어 기기가 마이크 사용 중", "Ein Controller verwendet das Mikrofon", "Un contrôleur utilise le micro", "Un controlador está usando el micrófono", "Um controlador está usando o microfone", "Denetleyici mikrofonu kullanıyor", "בקר משתמש במיקרופון"}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -921,6 +960,46 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"host_offline", "后台主机离线"},
   {"host_checking", "正在获取后台主机状态"},
   {"host_other_session", "后台主机位于其他 Windows 会话"},
+  {"microphone_turn_on", "开启麦克风"},
+  {"microphone_turn_off", "关闭麦克风"},
+  {"microphone_starting", "正在开启麦克风…"},
+  {"microphone_tip_unsupported", "对方不支持麦克风"},
+  {"microphone_tip_denied", "对方未允许使用麦克风"},
+  {"microphone_tip_no_permission", "未获得麦克风权限"},
+  {"microphone_tip_driver_missing", "对方未安装麦克风组件"},
+  {"microphone_tip_busy_named", "{0} 正在占用对方麦克风"},
+  {"microphone_tip_busy", "对方麦克风已被占用"},
+  {"microphone_msg_no_permission", "未获得麦克风权限，请在系统设置中允许 CrossDesk。"},
+  {"microphone_msg_denied", "对方未允许使用麦克风，请在对方 CrossDesk 设置中开启。"},
+  {"microphone_msg_driver_missing", "对方未安装麦克风组件，请在对方 CrossDesk 设置中安装。"},
+  {"microphone_msg_busy_named", "{0} 正在占用对方麦克风。"},
+  {"microphone_msg_busy", "其他控制端正在占用对方麦克风。"},
+  {"microphone_msg_no_device", "未检测到可用麦克风，请检查本机音频设备。"},
+  {"microphone_msg_failed", "无法开启麦克风，请重试。"},
+  {"microphone_msg_stopped", "对方已关闭你的麦克风。"},
+  {"microphone_msg_first_use", "麦克风已开启。在对方软件中将麦克风设为“CrossDesk Microphone”即可使用。"},
+  {"microphone_open_settings", "前往设置"},
+  {"microphone_allow", "允许远程麦克风输入"},
+  {"microphone_allow_hint", "对方可将麦克风声音输入本机的“CrossDesk Microphone”，供会议或录音软件选用。"},
+  {"microphone_need_component", "请先安装下方的麦克风组件。"},
+  {"microphone_component_installed", "麦克风组件 · 已安装"},
+  {"microphone_component_missing", "麦克风组件 · 未安装"},
+  {"microphone_uninstall", "卸载"},
+  {"microphone_installing", "安装中…"},
+  {"microphone_uninstalling", "卸载中…"},
+  {"microphone_install_title", "安装麦克风组件"},
+  {"microphone_install_message", "将在本机添加虚拟设备“CrossDesk Microphone”。需输入管理员密码，期间系统声音会中断约 1 秒。"},
+  {"microphone_uninstall_title", "卸载麦克风组件？"},
+  {"microphone_uninstall_message", "将移除“CrossDesk Microphone”，远程将无法输入麦克风声音。需输入管理员密码，期间系统声音会中断约 1 秒。"},
+  {"microphone_installed_ok", "麦克风组件已安装"},
+  {"microphone_uninstalled_ok", "麦克风组件已卸载"},
+  {"microphone_install_failed", "安装失败，请重试。"},
+  {"microphone_uninstall_failed", "卸载失败，请重试。"},
+  {"microphone_in_use_named", "{0} 正在使用麦克风，请先关闭后再卸载。"},
+  {"microphone_in_use", "当前正在使用麦克风，请先关闭后再卸载。"},
+  {"microphone_using_named", "{0} 正在使用麦克风"},
+  {"microphone_using", "控制端正在使用麦克风"},
+  {"microphone_turn_off_short", "关闭"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1475,7 +1554,47 @@ inline constexpr const char* kSlintLiterals[] = {
   X(host_online) \
   X(host_offline) \
   X(host_checking) \
-  X(host_other_session)
+  X(host_other_session) \
+  X(microphone_turn_on) \
+  X(microphone_turn_off) \
+  X(microphone_starting) \
+  X(microphone_tip_unsupported) \
+  X(microphone_tip_denied) \
+  X(microphone_tip_no_permission) \
+  X(microphone_tip_driver_missing) \
+  X(microphone_tip_busy_named) \
+  X(microphone_tip_busy) \
+  X(microphone_msg_no_permission) \
+  X(microphone_msg_denied) \
+  X(microphone_msg_driver_missing) \
+  X(microphone_msg_busy_named) \
+  X(microphone_msg_busy) \
+  X(microphone_msg_no_device) \
+  X(microphone_msg_failed) \
+  X(microphone_msg_stopped) \
+  X(microphone_msg_first_use) \
+  X(microphone_open_settings) \
+  X(microphone_allow) \
+  X(microphone_allow_hint) \
+  X(microphone_need_component) \
+  X(microphone_component_installed) \
+  X(microphone_component_missing) \
+  X(microphone_uninstall) \
+  X(microphone_installing) \
+  X(microphone_uninstalling) \
+  X(microphone_install_title) \
+  X(microphone_install_message) \
+  X(microphone_uninstall_title) \
+  X(microphone_uninstall_message) \
+  X(microphone_installed_ok) \
+  X(microphone_uninstalled_ok) \
+  X(microphone_install_failed) \
+  X(microphone_uninstall_failed) \
+  X(microphone_in_use_named) \
+  X(microphone_in_use) \
+  X(microphone_using_named) \
+  X(microphone_using) \
+  X(microphone_turn_off_short)
 
 }  // namespace localization
 }  // namespace crossdesk

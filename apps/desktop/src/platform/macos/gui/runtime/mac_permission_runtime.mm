@@ -7,6 +7,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
+#import <AVFoundation/AVFoundation.h>
 #include <cstdlib>
 #include <string>
 
@@ -38,6 +39,26 @@ void GuiRuntime::StartMacPermissionMigration(bool retry) {
     mac_permission_migration_failed_ = true;
     LOG_ERROR("Could not start macOS permission migration: {}", error.what());
   }
+}
+
+bool GuiRuntime::CheckMicrophonePermission() {
+  return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] ==
+         AVAuthorizationStatusAuthorized;
+}
+
+void GuiRuntime::RequestMicrophonePermission(std::function<void(bool)> callback) {
+  const auto status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+  if (status == AVAuthorizationStatusNotDetermined) {
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+      callback(granted);
+    }];
+  } else {
+    callback(status == AVAuthorizationStatusAuthorized);
+  }
+}
+
+void GuiRuntime::OpenMicrophonePreferences() {
+  OpenPrivacyPreferences("Privacy_Microphone");
 }
 
 bool GuiRuntime::CheckScreenRecordingPermission() {

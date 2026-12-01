@@ -34,6 +34,7 @@ bool GuiRuntime::SendLocalHostCommand(Json message) {
 
 bool GuiRuntime::ForwardUserSessionData(const std::string& id,
     const std::string& stream, const char* data, size_t size, bool trusted) {
+  if (stream == kMicAudioStream) return true;
   if (!trusted && stream != control_data_label_) return true;
   const bool user_stream = stream == file_label_ || stream == file_feedback_label_ ||
       stream == clipboard_label_ || stream == web_clipboard::kStream ||

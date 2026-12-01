@@ -1,6 +1,7 @@
 #include <libyuv.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <memory>
@@ -279,6 +280,27 @@ void PeerEventHandler::OnReceiveAudioBuffer(
   auto callback = handler->EnterCallback();
   if (!callback || !handler->DataAllowed()) return;
   GuiRuntime* runtime = &handler->owner_;
+  if (src_id && std::string_view(src_id, src_id_size) == kMicAudioStream) {
+#ifdef __APPLE__
+    const auto id = handler->ConnectionKey(user_id, user_id_size);
+    // MiniRTC gives us bytes, potentially unaligned. Only a full 10 ms frame
+    // from the admitted host-side transport can refresh a microphone lease.
+    std::array<int16_t, 480> pcm;
+    if (!data || size != sizeof(pcm) || runtime->ControllerEvents(id).get() != handler ||
+        !runtime->IsAuthorizedController(id)) return;
+    MicrophoneUpdate update;
+    {
+      std::unique_lock lock(runtime->connection_status_mutex_);
+      const auto connected = runtime->connection_status_.find(id);
+      if (connected == runtime->connection_status_.end() ||
+          connected->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return;
+      std::memcpy(pcm.data(), data, size);
+      update = runtime->microphone_.Audio(id, pcm.data(), pcm.size());
+    }
+    runtime->DeliverMicrophoneUpdate(update);
+#endif
+    return;
+  }
   if (runtime->unattended_host_) {
     return;
   }
@@ -289,6 +311,14 @@ void PeerEventHandler::OnReceiveAudioBuffer(
   if (!session || session->closing_ || !session->audio_allowed_.load()) return;
   runtime->audio_buffer_fresh_ = true;
 
+#ifdef __APPLE__
+  if (session->microphone_playback_) {
+    if (session->microphone_playback_->TryPushPlayback(data, size)) return;
+    // Keep remote sound playing during device rebuild or lease revocation.
+    // The UI clears this session's SDL queue before switching it back to VPIO.
+    session->microphone_playback_ = nullptr;
+  }
+#endif
   runtime->devices_.PushAudio(session->remote_id_, data, size);
 }
 

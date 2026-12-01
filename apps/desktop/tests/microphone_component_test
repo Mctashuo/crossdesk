@@ -1,0 +1,168 @@
+#!/bin/bash
+set -euo pipefail
+repo="$(cd "${0%/*}/../../.." && pwd -P)"
+tmp="$(mktemp -d "${repo}/.microphone-test.XXXXXXXX")"
+trap 'find -P "${tmp}" -depth -delete' EXIT
+export CROSSDESK_MIC_TEST_ROOT="${tmp}/system"
+app="${tmp}/Someone's \"CrossDesk\".app"
+resources="${app}/Contents/Resources"
+script="${resources}/microphone_component.sh"
+driver=CrossDeskMicrophone.driver
+src="${resources}/${driver}"
+hal="${CROSSDESK_MIC_TEST_ROOT}/Library/Audio/Plug-Ins/HAL"
+installed="${hal}/${driver}"
+socket_dir="${CROSSDESK_MIC_TEST_ROOT}/Library/Application Support/CrossDesk/Microphone"
+mkdir -p "${CROSSDESK_MIC_TEST_ROOT}" "${src}/Contents" "${app}/Contents/MacOS"
+cp "${repo}/apps/desktop/resources/macos/microphone/Info.plist" "${src}/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 1' "${src}/Contents/Info.plist"
+install -m 0755 "${repo}/apps/desktop/scripts/macos/microphone_component.sh" "${script}"
+xcrun clang++ -std=c++17 -fobjc-arc -framework Foundation \
+    "${repo}/apps/desktop/src/platform/macos/microphone_component_helper.mm" \
+    -o "${app}/Contents/MacOS/crossdesk_microphone_helper"
+
+# Exercise the actual entrypoint with a simulated uid only in this child shell.
+# The executable itself requires root even when a test root is set.
+as_uid() {
+    local uid="${1}"
+    shift
+    /bin/bash -c 'id() { echo "${test_uid}"; }; test_uid="${1}"; shift; source "${0}" "${@}"' \
+        "${script}" "${uid}" "${@}"
+}
+reject() {
+    local expected="${1}"
+    shift
+    if "${@}" >"${tmp}/error" 2>&1; then echo "unexpected success: ${*}" >&2; exit 1; fi
+    grep -Fq "${expected}" "${tmp}/error" || { cat "${tmp}/error" >&2; exit 1; }
+}
+restarts() { grep -xc 'test: killall coreaudiod' "${tmp}/actions" || true; }
+
+[[ "$("${script}" status)" == missing ]]
+for cmd in install uninstall; do
+    args=("${cmd}")
+    if [[ ${cmd} == install ]]; then args+=("${app}"); fi
+    reject 'root required' as_uid 501 "${args[@]}"
+    if (( EUID != 0 )); then reject 'root required' "${script}" "${args[@]}"; fi
+done
+as_uid 0 install "${app}" >"${tmp}/actions"
+[[ "$("${script}" status)" == 'installed 1' && "$(restarts)" == 1 ]]
+[[ "$(stat -f %Lp "${socket_dir}")" == 755 ]]
+grep -Fq 'chown -h _coreaudiod' "${tmp}/actions"
+grep -Fq 'chown -R root:wheel' "${tmp}/actions"
+inode="$(stat -f %i "${installed}")"
+touch "${installed}/only-in-version-one"
+as_uid 0 install "${app}" >"${tmp}/actions"
+[[ "$(stat -f %i "${installed}")" == "${inode}" && "$(restarts)" == 0 ]]
+
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 2' "${src}/Contents/Info.plist"
+chmod 0666 "${src}/Contents/Info.plist"
+ln -s "${tmp}/absent" "${src}/unexpected"
+reject 'symlink:' as_uid 0 install "${app}"
+unlink "${src}/unexpected"
+[[ "$("${script}" status)" == 'installed 1' ]]
+as_uid 0 install "${app}" >"${tmp}/actions"
+[[ "$("${script}" status)" == 'installed 2' && "$(restarts)" == 1 ]]
+[[ ! -e "${installed}/only-in-version-one" && "$(stat -f %Lp "${installed}/Contents/Info.plist")" == 644 ]]
+mv "${socket_dir}" "${socket_dir}.real"
+ln -s "${socket_dir}.real" "${socket_dir}"
+reject 'symlink:' as_uid 0 uninstall
+reject 'symlink:' as_uid 0 install "${app}"
+unlink "${socket_dir}"
+mv "${socket_dir}.real" "${socket_dir}"
+mv "${hal}" "${hal}.real"
+ln -s "${hal}.real" "${hal}"
+reject 'symlink:' "${script}" status
+reject 'symlink:' as_uid 0 uninstall
+unlink "${hal}"
+mv "${hal}.real" "${hal}"
+as_uid 0 uninstall >"${tmp}/actions"
+[[ "$("${script}" status)" == missing && ! -e ${socket_dir} && "$(restarts)" == 1 ]]
+# Run the same bash command as the authorization dialog, with a private
+# staging parent/owner for this unprivileged process and a sealed probe app.
+cat > "${tmp}/command.mm" <<'CPP'
+#include <unistd.h>
+#include <iostream>
+#include "microphone_component_command.h"
+
+int main(int argc, char** argv) {
+    using namespace crossdesk::microphone;
+    if (argc == 1) {
+        std::string requirement;
+        OSStatus status = CurrentRequirement(requirement);
+        if (status != errSecSuccess) {
+            std::cerr << "CurrentRequirement OSStatus=" << status << '\n';
+            return 1;
+        }
+        std::cout << requirement;
+    } else if (argc == 2) std::cout << "printf %s " << ShellArgument(argv[1]);
+    else if (argc == 5) std::cout << ComponentCommand(std::string_view(argv[1]) == "install",
+                                                       argv[2], argv[3], argv[4], geteuid());
+    else return 1;
+}
+CPP
+xcrun clang++ -std=c++17 -fobjc-arc -framework Foundation -framework Security \
+    -I "${repo}/apps/desktop/src/platform/macos/gui/runtime" \
+    "${tmp}/command.mm" -o "${tmp}/command"
+literal=$'identifier "Someone\'s Mac" and cdhash H"0123"\n$test'
+[[ "$(/bin/sh -c "$("${tmp}/command" "${literal}")")" == "${literal}" ]] || exit 1
+
+signed_app="${tmp}/Signed Someone's Mac.app"
+mkdir -p "${signed_app}/Contents/MacOS" "${signed_app}/Contents/Resources"
+cp "${tmp}/command" "${signed_app}/Contents/MacOS/CrossDesk"
+cp "${app}/Contents/MacOS/crossdesk_microphone_helper" "${signed_app}/Contents/MacOS/crossdesk_microphone_helper"
+/usr/bin/codesign --force --sign - --timestamp=none "${signed_app}/Contents/MacOS/crossdesk_microphone_helper"
+cat > "${signed_app}/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>CrossDesk</string>
+<key>CFBundleIdentifier</key><string>cn.crossdesk.test.microphone</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+probe="${signed_app}/Contents/Resources/microphone_component.sh"
+cat > "${probe}" <<'PROBE'
+#!/bin/bash -p
+[[ "${0}" == "${2}/Contents/Resources/microphone_component.sh" ]] || exit 1
+printf 'ran component %s from %s\n' "${1}" "${2}"
+PROBE
+chmod 0755 "${probe}"
+/usr/bin/codesign --force --sign - --timestamp=none "${signed_app}"
+requirement="$("${signed_app}/Contents/MacOS/CrossDesk")"
+[[ -n "${requirement}" ]] || exit 1
+run_staged() {
+    /bin/sh -c "$("${tmp}/command" "${1}" "${signed_app}" "${2}" "${CROSSDESK_MIC_TEST_ROOT}")"
+}
+staging_empty() {
+    [[ -z "$(find "${CROSSDESK_MIC_TEST_ROOT}" -name 'crossdesk-mic.*' -print -quit)" ]]
+}
+for operation in install uninstall; do
+    output="$(run_staged "${operation}" "${requirement}")"
+    [[ "${output}" == "ran component ${operation} from ${CROSSDESK_MIC_TEST_ROOT}/crossdesk-mic."*"/CrossDesk.app" ]] || exit 1
+    staging_empty
+done
+if run_staged uninstall 'identifier "cn.crossdesk.other"' >"${tmp}/error" 2>&1; then exit 1; fi
+! grep -q 'ran component' "${tmp}/error" || exit 1
+staging_empty
+echo '# altered after signing' >> "${probe}"
+if run_staged install "${requirement}" >"${tmp}/error" 2>&1; then exit 1; fi
+! grep -q 'ran component' "${tmp}/error" || exit 1
+staging_empty
+# PackageKit may run ./postinstall. Exercise its order, arguments, volume guard
+# and best-effort failure without invoking the real system migration.
+scripts="${tmp}/pkg Scripts"
+mkdir "${scripts}"
+install -m 0755 "${repo}/apps/desktop/scripts/macos/postinstall.sh" "${scripts}/postinstall"
+cat > "${scripts}/autostart_postinstall.sh" <<'STUB'
+#!/bin/bash
+echo autostart
+STUB
+cat > "${scripts}/microphone_component.sh" <<'STUB'
+#!/bin/bash
+printf '%s\n' "${@}"
+exit 42
+STUB
+chmod +x "${scripts}/autostart_postinstall.sh" "${scripts}/microphone_component.sh"
+output="$(cd "${scripts}" && ./postinstall pkg '/Applications' / 2>"${tmp}/error")"
+[[ ${output} == $'autostart\ninstall\n/Applications/CrossDesk.app' ]]
+grep -Fq 'exit 42' "${tmp}/error"
+[[ -z "$(cd "${scripts}" && ./postinstall pkg '/Applications' /Volumes/Other)" ]]
+echo 'microphone_component_test passed'
