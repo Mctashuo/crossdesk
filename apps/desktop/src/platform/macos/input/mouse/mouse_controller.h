@@ -8,6 +8,9 @@
 #define _MOUSE_CONTROLLER_H_
 
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include <remote_action.h>
@@ -43,6 +46,11 @@ class PlatformMouseController final : public MouseController {
 
   int BeginClick(ClickTracker& tracker, int x, int y);
   int EndClick(ClickTracker& tracker, int x, int y);
+  int InjectPreciseScroll(const Mouse& mouse);
+  // Requires scroll_mutex_.
+  void PostScrolls(const std::vector<PointScroll>& scrolls);
+  void CloseScrollGesture();
+  void WatchScrollGesture();
 
   std::vector<DisplayInfo> display_info_list_;
   bool left_dragging_ = false;
@@ -51,8 +59,15 @@ class PlatformMouseController final : public MouseController {
   ClickTracker left_click_tracker_;
   ClickTracker right_click_tracker_;
   ClickTracker middle_click_tracker_;
+  // Scroll state is shared with the gesture watchdog.
+  std::mutex scroll_mutex_;
+  std::condition_variable scroll_changed_;
   ScrollPointCarry scroll_carry_x_;
   ScrollPointCarry scroll_carry_y_;
+  ScrollGesture scroll_gesture_;
+  std::chrono::steady_clock::time_point last_scroll_{};
+  bool stopping_ = false;
+  std::thread scroll_watchdog_;
 };
 }  // namespace crossdesk
 #endif

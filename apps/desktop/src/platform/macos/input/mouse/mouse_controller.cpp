@@ -72,7 +72,68 @@ bool AbsoluteMouseLocation(const Mouse& mouse, const std::vector<DisplayInfo>& d
 
 PlatformMouseController::PlatformMouseController() {}
 
-PlatformMouseController::~PlatformMouseController() {}
+PlatformMouseController::~PlatformMouseController() {
+  {
+    std::lock_guard lock(scroll_mutex_);
+    stopping_ = true;
+  }
+  scroll_changed_.notify_all();
+  if (scroll_watchdog_.joinable()) scroll_watchdog_.join();
+}
+
+void PlatformMouseController::PostScrolls(const std::vector<PointScroll>& scrolls) {
+  for (const auto& scroll : scrolls) {
+    const auto event = CreatePointScrollEvent(scroll);
+    if (!event) continue;
+    CGEventSetIntegerValueField(event, kCGEventSourceUserData, kCrossDeskInjectedEvent);
+    CGEventPost(kCGHIDEventTap, event);
+    CFRelease(event);
+  }
+}
+
+void PlatformMouseController::CloseScrollGesture() {
+  std::lock_guard lock(scroll_mutex_);
+  PostScrolls(scroll_gesture_.Close());
+}
+
+void PlatformMouseController::WatchScrollGesture() {
+  // A controller can stop sending mid-gesture, for example when its pointer
+  // moves onto local UI before the fingers lift. Close what it left open.
+  constexpr auto kIdle = std::chrono::milliseconds(400);
+  std::unique_lock lock(scroll_mutex_);
+  while (!stopping_) {
+    if (!scroll_gesture_.open()) {
+      scroll_changed_.wait(lock);
+      continue;
+    }
+    const auto due = last_scroll_ + kIdle;
+    if (std::chrono::steady_clock::now() >= due) {
+      PostScrolls(scroll_gesture_.Close());
+      continue;
+    }
+    scroll_changed_.wait_until(lock, due);
+  }
+}
+
+int PlatformMouseController::InjectPreciseScroll(const Mouse& mouse) {
+  std::lock_guard lock(scroll_mutex_);
+  if (mouse.scroll_phase == ScrollPhase::began ||
+      mouse.scroll_phase == ScrollPhase::may_begin) {
+    scroll_carry_x_ = {};
+    scroll_carry_y_ = {};
+  }
+  // The fraction is retained for the next packet.
+  const auto x = scroll_carry_x_.Take(mouse.scroll_x);
+  const auto y = scroll_carry_y_.Take(mouse.scroll_y);
+  PostScrolls(scroll_gesture_.Apply(mouse.scroll_phase, mouse.momentum_phase, x, y));
+  last_scroll_ = std::chrono::steady_clock::now();
+  if (scroll_gesture_.open()) {
+    if (!scroll_watchdog_.joinable())
+      scroll_watchdog_ = std::thread([this] { WatchScrollGesture(); });
+    scroll_changed_.notify_all();
+  }
+  return 0;
+}
 
 int PlatformMouseController::Init(std::vector<DisplayInfo> display_info_list) {
   display_info_list_ = display_info_list;
@@ -85,6 +146,7 @@ int PlatformMouseController::Destroy() {
 }
 
 unsigned PlatformMouseController::ReleasePressedButtons(unsigned mask) {
+  CloseScrollGesture();
   mask &= 7;
   const unsigned pressed = pressed_buttons_ & mask;
   if (!pressed) return mask;
@@ -232,18 +294,12 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       break;
     case MouseFlag::wheel_vertical:
     case MouseFlag::wheel_horizontal:
-      if (mouse.precise_scroll) {
-        const auto x = scroll_carry_x_.Take(mouse.scroll_x);
-        const auto y = scroll_carry_y_.Take(mouse.scroll_y);
-        // The fraction is retained for the next packet.
-        if (x == 0 && y == 0) return 0;
-        mouse_event = CreatePointScrollEvent(x, y);
-      } else {
-        mouse_event = CreatePixelScrollEvent(
-            mouse.flag == MouseFlag::wheel_vertical ? ScrollWheelAxis::vertical
-                                                    : ScrollWheelAxis::horizontal,
-            mouse.s);
-      }
+      if (mouse.precise_scroll) return InjectPreciseScroll(mouse);
+      CloseScrollGesture();
+      mouse_event = CreatePixelScrollEvent(
+          mouse.flag == MouseFlag::wheel_vertical ? ScrollWheelAxis::vertical
+                                                  : ScrollWheelAxis::horizontal,
+          mouse.s);
       break;
     default:
       if (left_dragging_) {

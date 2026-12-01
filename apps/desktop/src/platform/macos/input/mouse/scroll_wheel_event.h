@@ -40,9 +40,13 @@ inline CGEventRef CreatePixelScrollEvent(ScrollWheelAxis axis, int steps) {
 
 // A trackpad scroll in points. Quartz derives the line fields itself, as it
 // does for a native continuous scroll.
-inline CGEventRef CreatePointScrollEvent(std::int32_t x, std::int32_t y) {
-  return CGEventCreateScrollWheelEvent2(nullptr, kCGScrollEventUnitPixel, 2, y,
-                                        x, 0);
+inline CGEventRef CreatePointScrollEvent(const PointScroll& scroll) {
+  auto event = CGEventCreateScrollWheelEvent2(nullptr, kCGScrollEventUnitPixel,
+                                              2, scroll.y, scroll.x, 0);
+  if (!event) return nullptr;
+  CGEventSetIntegerValueField(event, kCGScrollWheelEventScrollPhase, scroll.phase);
+  CGEventSetIntegerValueField(event, kCGScrollWheelEventMomentumPhase, scroll.momentum);
+  return event;
 }
 
 }  // namespace crossdesk

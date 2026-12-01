@@ -145,6 +145,27 @@ int main() {
                    parsed_mouse.m.scroll_x == -0.5f &&
                    parsed_mouse.m.scroll_y == 12.25f,
                "precise scroll JSON round trip changed fields");
+  ok &= Expect(parsed_mouse.m.scroll_phase == crossdesk::ScrollPhase::none &&
+                   parsed_mouse.m.momentum_phase == crossdesk::MomentumPhase::none &&
+                   precise.to_json().find("phase") == std::string::npos &&
+                   precise.to_json().find("momentum") == std::string::npos,
+               "a stageless scroll should stay in the first precise encoding");
+  precise.m.scroll_phase = crossdesk::ScrollPhase::ended;
+  precise.m.momentum_phase = crossdesk::MomentumPhase::changed;
+  ok &= Expect(parsed_mouse.from_json(precise.to_json()) &&
+                   parsed_mouse.m.scroll_phase == crossdesk::ScrollPhase::ended &&
+                   parsed_mouse.m.momentum_phase == crossdesk::MomentumPhase::changed,
+               "scroll stages should survive a JSON round trip");
+  precise.m.scroll_phase = crossdesk::ScrollPhase::none;
+  precise.m.momentum_phase = crossdesk::MomentumPhase::none;
+  for (const auto& field : std::vector<std::string>{
+           "\"phase\":6", "\"phase\":-1", "\"phase\":\"1\"", "\"phase\":1.5",
+           "\"momentum\":4", "\"momentum\":null"}) {
+    ok &= Expect(!parsed_mouse.from_json(
+                     "{\"type\":0,\"mouse\":{\"x\":0,\"y\":0,\"s\":0,"
+                     "\"flag\":7,\"scroll_y\":1," + field + "}}"),
+                 "an invalid scroll stage must be rejected");
+  }
   // Only wheel packets carry a scroll distance.
   precise.m.flag = crossdesk::MouseFlag::move;
   ok &= Expect(parsed_mouse.from_json(precise.to_json()) &&

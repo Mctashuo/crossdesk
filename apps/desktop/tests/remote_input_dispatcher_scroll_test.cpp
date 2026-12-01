@@ -7,7 +7,9 @@
 
 namespace {
 
-crossdesk::RemoteAction Scroll(float x, float y, bool precise = true) {
+crossdesk::RemoteAction Scroll(float x, float y, bool precise = true,
+                               crossdesk::ScrollPhase phase = crossdesk::ScrollPhase::none,
+                               crossdesk::MomentumPhase momentum = crossdesk::MomentumPhase::none) {
   crossdesk::RemoteAction action{};
   action.type = crossdesk::ControlType::mouse;
   action.m.flag = crossdesk::MouseFlag::wheel_vertical;
@@ -15,6 +17,8 @@ crossdesk::RemoteAction Scroll(float x, float y, bool precise = true) {
   action.m.precise_scroll = precise;
   action.m.scroll_x = x;
   action.m.scroll_y = y;
+  action.m.scroll_phase = phase;
+  action.m.momentum_phase = momentum;
   return action;
 }
 
@@ -48,6 +52,7 @@ int main() {
       [](const std::string&) { return crossdesk::InputOutcome::applied; });
   dispatcher.Connect("a");
   dispatcher.Connect("b");
+  dispatcher.Connect("c");
 
   using Result = RemoteInputDispatcher::Result;
   bool ok = Expect(dispatcher.Push("a", Scroll(0, 1)) == Result::queued,
@@ -68,6 +73,18 @@ int main() {
                "a backlog within the packet limit should merge");
   ok &= Expect(dispatcher.Push("a", Scroll(0, -2000)) == Result::queued,
                "a sum beyond the packet limit must not lose distance");
+  using P = crossdesk::ScrollPhase;
+  using M = crossdesk::MomentumPhase;
+  ok &= Expect(dispatcher.Push("c", Scroll(0, 1, true, P::changed)) == Result::queued,
+               "first staged scroll should queue");
+  ok &= Expect(dispatcher.Push("c", Scroll(0, 1, true, P::changed)) == Result::coalesced,
+               "same-stage motion should merge");
+  ok &= Expect(dispatcher.Push("c", Scroll(0, 0, true, P::ended)) == Result::queued,
+               "a gesture end must not merge into motion");
+  ok &= Expect(dispatcher.Push("c", Scroll(0, 2, true, P::none, M::changed)) == Result::queued,
+               "momentum must not merge into another stage");
+  ok &= Expect(dispatcher.Push("c", Scroll(0, 2, true, P::none, M::changed)) == Result::coalesced,
+               "momentum should merge with momentum");
   ok &= Expect(dispatcher.Push("b", Scroll(0, 5)) == Result::queued,
                "another controller must not merge");
   ok &= Expect(dispatcher.Push("b", Scroll(0, 0, false)) == Result::queued,
@@ -82,7 +99,15 @@ int main() {
   dispatcher.WaitIdle();
 
   std::lock_guard lock(mutex);
-  ok &= Expect(applied.size() == 7, "unexpected injected packet count");
+  ok &= Expect(applied.size() == 10, "unexpected injected packet count");
+  if (applied.size() == 10) {
+    ok &= Expect(applied[4].first == "c" && applied[4].second.m.scroll_y == 2 &&
+                     applied[5].second.m.scroll_phase == P::ended &&
+                     applied[6].second.m.momentum_phase == M::changed &&
+                     applied[6].second.m.scroll_y == 4,
+                 "staged scrolls merged across a boundary");
+    applied.erase(applied.begin() + 4, applied.begin() + 7);
+  }
   if (applied.size() == 7) {
     const auto& merged = applied[1].second.m;
     ok &= Expect(applied[1].first == "a" && merged.precise_scroll &&

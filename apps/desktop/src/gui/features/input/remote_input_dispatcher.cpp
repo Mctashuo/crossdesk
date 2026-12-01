@@ -66,15 +66,24 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
   // A trackpad sends a scroll per display refresh. Merge a backlog into one
   // distance so a stalled injector catches up instead of replaying it. A
   // reversal stays separate: at a scroll boundary the net distance would lose
-  // the motion back. A sum beyond the packet limit would lose distance.
+  // the motion back. A sum beyond the packet limit would lose distance. A
+  // gesture's start or end is never merged away.
   if (!completion && IsPreciseScroll(action) && !pending_.empty()) {
     auto& last = pending_.back();
     const auto mergeable = [](float queued, float next) {
       return queued * next >= 0 &&
              std::abs(queued + next) <= kMaxPreciseScrollDelta;
     };
+    const auto middle = [](const Mouse& m) {
+      return (m.scroll_phase == ScrollPhase::changed ||
+              m.scroll_phase == ScrollPhase::none) &&
+             (m.momentum_phase == MomentumPhase::changed ||
+              m.momentum_phase == MomentumPhase::none);
+    };
     if (!last.completion && last.id == id && last.IsInput() &&
-        IsPreciseScroll(*last.action) &&
+        IsPreciseScroll(*last.action) && middle(action.m) &&
+        last.action->m.scroll_phase == action.m.scroll_phase &&
+        last.action->m.momentum_phase == action.m.momentum_phase &&
         mergeable(last.action->m.scroll_x, action.m.scroll_x) &&
         mergeable(last.action->m.scroll_y, action.m.scroll_y)) {
       last.action->m.scroll_x += action.m.scroll_x;

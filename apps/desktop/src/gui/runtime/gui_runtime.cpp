@@ -128,7 +128,11 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
                                      -kMaxPreciseScrollDelta, kMaxPreciseScrollDelta);
       scaled.m.scroll_y = std::clamp(action.m.scroll_y * gain,
                                      -kMaxPreciseScrollDelta, kMaxPreciseScrollDelta);
-      if (scaled.m.scroll_x == 0 && scaled.m.scroll_y == 0) continue;
+      // Zero-distance packets begin or end a gesture and must be delivered.
+      if (scaled.m.scroll_x == 0 && scaled.m.scroll_y == 0 &&
+          scaled.m.scroll_phase == ScrollPhase::none &&
+          scaled.m.momentum_phase == MomentumPhase::none)
+        continue;
       message = scaled.to_json();
     } else if (wheel) {
       const int steps = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,

@@ -72,6 +72,11 @@ struct TouchContact {
   float x, y;  // Normalized within the selected display.
 };
 
+// Trackpad gesture stages, carried with a precise scroll. none means the
+// controller sent no stage, which is also how older controllers appear.
+enum class ScrollPhase : uint8_t { none = 0, began, changed, ended, cancelled, may_begin };
+enum class MomentumPhase : uint8_t { none = 0, began, changed, ended };
+
 struct Mouse {
   float x;
   float y;
@@ -88,6 +93,8 @@ struct Mouse {
   bool precise_scroll;
   float scroll_x;
   float scroll_y;
+  ScrollPhase scroll_phase;
+  MomentumPhase momentum_phase;
 };
 
 struct Key {

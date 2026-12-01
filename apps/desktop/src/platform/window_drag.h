@@ -3,15 +3,23 @@
 #include <functional>
 #include <string>
 
+#include <remote_action.h>
+
 namespace crossdesk {
 
 // Starts the platform's native move loop for the window receiving the current
 // left-mouse-down event. Returns false when no suitable native event exists.
 bool StartNativeWindowDrag();
 
-// Reads the trackpad or Magic Mouse scroll AppKit is dispatching, in logical
-// points. Returns false for a physical wheel or outside a scroll event.
-bool CurrentPreciseScrollDelta(float* delta_x, float* delta_y);
+struct PreciseScroll {
+  float delta_x = 0;  // Logical points.
+  float delta_y = 0;
+  ScrollPhase phase = ScrollPhase::none;
+  MomentumPhase momentum_phase = MomentumPhase::none;
+};
+// Reads the trackpad or Magic Mouse scroll AppKit is dispatching. Returns
+// false for a physical wheel or outside a scroll event.
+bool CurrentPreciseScroll(PreciseScroll* scroll);
 
 // Gives a titled AppKit window an opaque white backing, preserving its resize
 // and fullscreen behavior. Returns false until its native window is ready.

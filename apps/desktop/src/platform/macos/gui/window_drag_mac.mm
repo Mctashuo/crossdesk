@@ -332,15 +332,32 @@ bool StartNativeWindowDrag() {
   }
 }
 
-bool CurrentPreciseScrollDelta(float *delta_x, float *delta_y) {
+bool CurrentPreciseScroll(PreciseScroll *scroll) {
   @autoreleasepool {
     NSEvent *event = [[NSApplication sharedApplication] currentEvent];
     if (event == nil || event.type != NSEventTypeScrollWheel ||
         !event.hasPreciseScrollingDeltas) {
       return false;
     }
-    *delta_x = float(event.scrollingDeltaX);
-    *delta_y = float(event.scrollingDeltaY);
+    scroll->delta_x = float(event.scrollingDeltaX);
+    scroll->delta_y = float(event.scrollingDeltaY);
+    // A stationary finger continues the current stage.
+    const NSEventPhase phase = event.phase;
+    scroll->phase = phase & NSEventPhaseBegan       ? ScrollPhase::began
+                    : phase & (NSEventPhaseChanged | NSEventPhaseStationary)
+                        ? ScrollPhase::changed
+                    : phase & NSEventPhaseEnded     ? ScrollPhase::ended
+                    : phase & NSEventPhaseCancelled ? ScrollPhase::cancelled
+                    : phase & NSEventPhaseMayBegin  ? ScrollPhase::may_begin
+                                                    : ScrollPhase::none;
+    const NSEventPhase momentum = event.momentumPhase;
+    scroll->momentum_phase =
+        momentum & NSEventPhaseBegan ? MomentumPhase::began
+        : momentum & (NSEventPhaseChanged | NSEventPhaseStationary)
+            ? MomentumPhase::changed
+        : momentum & (NSEventPhaseEnded | NSEventPhaseCancelled)
+            ? MomentumPhase::ended
+            : MomentumPhase::none;
     return true;
   }
 }

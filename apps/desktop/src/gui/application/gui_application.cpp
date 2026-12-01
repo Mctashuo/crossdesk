@@ -6066,23 +6066,25 @@ void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
 #if defined(__APPLE__)
   // Physical wheels keep whole steps. Hosts that cannot inject points ignore
   // these fields and receive the stepped dominant axis.
-  if (float native_x = 0, native_y = 0;
-      CurrentPreciseScrollDelta(&native_x, &native_y)) {
+  if (PreciseScroll native; CurrentPreciseScroll(&native)) {
     // Slint reads the same AppKit event synchronously. Any other event keeps
     // the stepped path. Slint's sign is the one the stepped path also uses.
     const auto same = [](float native, float slint) {
       return std::abs(std::abs(native) - std::abs(slint)) <=
              0.01f + 0.001f * std::abs(native);
     };
-    action.m.precise_scroll = same(native_x, delta_x) && same(native_y, delta_y);
+    action.m.precise_scroll =
+        same(native.delta_x, delta_x) && same(native.delta_y, delta_y);
     static bool mismatch_logged = false;
     if (!action.m.precise_scroll && !mismatch_logged) {
       mismatch_logged = true;
       LOG_WARN("Trackpad scroll kept whole steps: AppKit ({}, {}), Slint ({}, {})",
-               native_x, native_y, delta_x, delta_y);
+               native.delta_x, native.delta_y, delta_x, delta_y);
     }
     action.m.scroll_x = delta_x;
     action.m.scroll_y = delta_y;
+    action.m.scroll_phase = native.phase;
+    action.m.momentum_phase = native.momentum_phase;
   }
 #endif
   ui_->pointer_x = point->x;
