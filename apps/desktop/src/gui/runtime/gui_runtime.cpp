@@ -117,7 +117,20 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
   auto message = wheel ? std::string{} : action.to_json();
   for (const auto& [id, props] : remote_sessions_) {
     if ((!group && id != target_id) || !available(props)) continue;
-    if (wheel) {
+    if (wheel && action.m.precise_scroll && props->precise_scroll_supported_) {
+      const float gain =
+          config_center_->GetWheelSensitivityPercent(props->device_preference_key_) / 100.f;
+      RemoteAction scaled{};
+      scaled.type = ControlType::mouse;
+      scaled.m = action.m;
+      scaled.m.s = 0;
+      scaled.m.scroll_x = std::clamp(action.m.scroll_x * gain,
+                                     -kMaxPreciseScrollDelta, kMaxPreciseScrollDelta);
+      scaled.m.scroll_y = std::clamp(action.m.scroll_y * gain,
+                                     -kMaxPreciseScrollDelta, kMaxPreciseScrollDelta);
+      if (scaled.m.scroll_x == 0 && scaled.m.scroll_y == 0) continue;
+      message = scaled.to_json();
+    } else if (wheel) {
       const int steps = props->scroll_.Consume(action.m.flag == MouseFlag::wheel_vertical,
           wheel_delta, config_center_->GetWheelSensitivityPercent(props->device_preference_key_));
       if (steps == 0) continue;
@@ -125,6 +138,7 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta) {
       scaled.type = ControlType::mouse;
       scaled.m = action.m;
       scaled.m.s = steps;
+      scaled.m.precise_scroll = false;
 #ifdef _WIN32
       if (action.m.flag == MouseFlag::wheel_horizontal) {
         std::lock_guard version_lock(props->remote_version_mutex_);

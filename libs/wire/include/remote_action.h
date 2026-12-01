@@ -57,6 +57,8 @@ enum ServiceCommandFlag { send_sas = 0, lock_workstation };
 
 // Largest relative displacement accepted from one packet, in host pixels.
 inline constexpr float kMaxRelativeMouseDelta = 10000.0f;
+// Largest continuous scroll distance accepted from one packet, in points.
+inline constexpr float kMaxPreciseScrollDelta = 10000.0f;
 
 // stationary is used only in reconstructed host frames.
 enum class TouchPhase { down, move, up, cancel, stationary };
@@ -77,6 +79,12 @@ struct Mouse {
   // Displacement in host display pixels, read when relative && flag == move.
   float dx;
   float dy;
+  // Continuous trackpad scroll in points, read on a wheel flag. Positive
+  // values match a positive s. Sent only to hosts advertising
+  // supports_precise_scroll, which then ignore s.
+  bool precise_scroll;
+  float scroll_x;
+  float scroll_y;
 };
 
 struct Key {
@@ -165,6 +173,7 @@ struct HostInfo {
   bool supports_video_codec_status;
   bool supports_text_input;
   bool supports_relative_mouse;
+  bool supports_precise_scroll;
   bool supports_native_touch;
   bool supports_deskhub_preview;
   bool supports_deskhub_resolution;
@@ -291,6 +300,7 @@ RemoteAction MakeHostInformation(const std::string& host_name,
 
 // True only on hosts whose mouse controller injects position-free packets.
 bool HostSupportsRelativeMouse();
+bool HostSupportsPreciseScroll();
 
 }  // namespace crossdesk
 

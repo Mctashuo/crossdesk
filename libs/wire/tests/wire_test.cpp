@@ -72,6 +72,44 @@ int main() {
                    parsed_mouse.m.s == mouse.m.s &&
                    parsed_mouse.m.flag == mouse.m.flag,
                "mouse JSON round trip changed fields");
+  ok &= Expect(!parsed_mouse.m.precise_scroll &&
+                   mouse.to_json().find("scroll_") == std::string::npos,
+               "stepped wheel must stay in the legacy encoding");
+
+  crossdesk::RemoteAction precise = mouse;
+  precise.m.s = 0;
+  precise.m.precise_scroll = true;
+  precise.m.scroll_x = -0.5f;
+  precise.m.scroll_y = 12.25f;
+  ok &= Expect(parsed_mouse.from_json(precise.to_json()) &&
+                   parsed_mouse.m.precise_scroll && parsed_mouse.m.s == 0 &&
+                   parsed_mouse.m.scroll_x == -0.5f &&
+                   parsed_mouse.m.scroll_y == 12.25f,
+               "precise scroll JSON round trip changed fields");
+  // Only wheel packets carry a scroll distance.
+  precise.m.flag = crossdesk::MouseFlag::move;
+  ok &= Expect(parsed_mouse.from_json(precise.to_json()) &&
+                   !parsed_mouse.m.precise_scroll,
+               "a move must not carry a scroll distance");
+  ok &= Expect(parsed_mouse.from_json(
+                   "{\"type\":0,\"mouse\":{\"x\":0,\"y\":0,\"s\":0,"
+                   "\"flag\":0,\"scroll_y\":5}}") &&
+                   !parsed_mouse.m.precise_scroll,
+               "a move with scroll fields must ignore them");
+  ok &= Expect(parsed_mouse.from_json(
+                   "{\"type\":0,\"mouse\":{\"x\":0,\"y\":0,\"s\":0,"
+                   "\"flag\":7,\"scroll_y\":-3}}") &&
+                   parsed_mouse.m.precise_scroll &&
+                   parsed_mouse.m.scroll_x == 0 && parsed_mouse.m.scroll_y == -3,
+               "a missing scroll axis should decode as zero");
+  for (const auto& field : std::vector<std::string>{
+           "\"scroll_y\":\"1\"", "\"scroll_y\":null", "\"scroll_x\":10001",
+           "\"scroll_y\":-10001", "\"scroll_y\":1e39"}) {
+    ok &= Expect(!parsed_mouse.from_json(
+                     "{\"type\":0,\"mouse\":{\"x\":0,\"y\":0,\"s\":0,"
+                     "\"flag\":7," + field + "}}"),
+                 "invalid scroll distance must be rejected");
+  }
 
   crossdesk::RemoteAction cursor{};
   cursor.type = crossdesk::ControlType::cursor_state;
@@ -143,6 +181,7 @@ int main() {
   host.i.top = top;
   host.i.right = right;
   host.i.bottom = bottom;
+  host.i.supports_precise_scroll = true;
   crossdesk::RemoteAction parsed_host{};
   ok &= Expect(parsed_host.from_json(host.to_json()) &&
                    parsed_host.i.display_num == 1 &&
@@ -152,7 +191,8 @@ int main() {
                    std::string(parsed_host.i.display_list[0]) ==
                        "Built-in Display" &&
                    parsed_host.i.right[0] == 2560 &&
-                   parsed_host.i.bottom[0] == 1600,
+                   parsed_host.i.bottom[0] == 1600 &&
+                   parsed_host.i.supports_precise_scroll,
                "host information JSON round trip failed");
   crossdesk::FreeRemoteAction(parsed_host);
 
@@ -195,7 +235,8 @@ int main() {
                      parsed_host.i.platform == crossdesk::HostPlatform::Unknown &&
                      std::string(parsed_host.i.host_name) == "Legacy" &&
                      parsed_host.i.display_num == 1 &&
-                     parsed_host.i.right[0] == 1920 && parsed_host.i.bottom[0] == 1080,
+                     parsed_host.i.right[0] == 1920 && parsed_host.i.bottom[0] == 1080 &&
+                     !parsed_host.i.supports_precise_scroll,
                  "missing or invalid platform must be unknown without losing host info");
     crossdesk::FreeRemoteAction(parsed_host);
   }

@@ -516,6 +516,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->preview_resolution_supported_ =
             remote_action.i.supports_deskhub_resolution;
         props->high_frame_rate_supported_ = remote_action.i.supports_high_frame_rate;
+        props->precise_scroll_supported_ = remote_action.i.supports_precise_scroll;
         if (!props->high_frame_rate_supported_) {
           props->video_settings_.frame_rate = std::min(60, props->video_settings_.frame_rate);
           props->applied_video_settings_.frame_rate = std::min(60, props->applied_video_settings_.frame_rate);

@@ -107,6 +107,7 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_text_input = false;
   info.supports_native_touch = false;
   info.supports_relative_mouse = false;
+  info.supports_precise_scroll = false;
   info.supports_deskhub_preview = false;
   info.supports_deskhub_resolution = false;
   info.supports_deskhub_fps15 = false;
@@ -257,6 +258,12 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           object["mouse"]["dy"] = action.m.dy;
         }
       }
+      if (action.m.precise_scroll &&
+          (action.m.flag == MouseFlag::wheel_vertical ||
+           action.m.flag == MouseFlag::wheel_horizontal)) {
+        object["mouse"]["scroll_x"] = action.m.scroll_x;
+        object["mouse"]["scroll_y"] = action.m.scroll_y;
+      }
       if (action.pointer_sequence) object["mouse"]["seq"] = action.pointer_sequence;
       break;
     case ControlType::text_input:
@@ -378,6 +385,7 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_text_input", action.i.supports_text_input},
           {"supports_native_touch", action.i.supports_native_touch},
           {"supports_relative_mouse", action.i.supports_relative_mouse},
+          {"supports_precise_scroll", action.i.supports_precise_scroll},
           {"supports_deskhub_preview", action.i.supports_deskhub_preview},
           {"supports_deskhub_resolution", action.i.supports_deskhub_resolution},
           {"supports_deskhub_fps15", action.i.supports_deskhub_fps15},
@@ -457,6 +465,17 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.m.relative = mouse.value("relative", false);
         if (!ReadMouseDelta(mouse, "dx", output.m.dx) ||
             !ReadMouseDelta(mouse, "dy", output.m.dy)) return false;
+        output.m.precise_scroll =
+            (output.m.flag == MouseFlag::wheel_vertical ||
+             output.m.flag == MouseFlag::wheel_horizontal) &&
+            (mouse.contains("scroll_x") || mouse.contains("scroll_y"));
+        output.m.scroll_x = output.m.scroll_y = 0.f;
+        if (output.m.precise_scroll &&
+            (!ReadMouseDelta(mouse, "scroll_x", output.m.scroll_x) ||
+             !ReadMouseDelta(mouse, "scroll_y", output.m.scroll_y) ||
+             std::abs(output.m.scroll_x) > kMaxPreciseScrollDelta ||
+             std::abs(output.m.scroll_y) > kMaxPreciseScrollDelta))
+          return false;
         break;
       }
       case ControlType::text_input:
@@ -659,6 +678,8 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.supports_native_touch = host_info_object.value("supports_native_touch", false);
         output.i.supports_relative_mouse =
             host_info_object.value("supports_relative_mouse", false);
+        output.i.supports_precise_scroll =
+            host_info_object.value("supports_precise_scroll", false);
         output.i.supports_high_frame_rate =
             host_info_object.value("supports_high_frame_rate", false);
         output.i.supports_video_settings =
@@ -727,6 +748,14 @@ bool RemoteAction::FromJson(const std::string& json_string,
 bool HostSupportsRelativeMouse() {
 #if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_OSX) || \
     (defined(__linux__) && !defined(__ANDROID__) && !defined(__OHOS__))
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool HostSupportsPreciseScroll() {
+#if defined(__APPLE__) && TARGET_OS_OSX
   return true;
 #else
   return false;

@@ -14,6 +14,7 @@
 
 #include "device_controller.h"
 #include "display_info.h"
+#include "scroll_wheel_delta.h"
 
 namespace crossdesk {
 
@@ -50,6 +51,8 @@ class PlatformMouseController final : public MouseController {
   ClickTracker left_click_tracker_;
   ClickTracker right_click_tracker_;
   ClickTracker middle_click_tracker_;
+  ScrollPointCarry scroll_carry_x_;
+  ScrollPointCarry scroll_carry_y_;
 };
 }  // namespace crossdesk
 #endif

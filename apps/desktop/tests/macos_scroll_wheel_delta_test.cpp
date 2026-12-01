@@ -6,6 +6,7 @@
 
 #include <iostream>
 #include <limits>
+#include <utility>
 
 namespace {
 
@@ -39,7 +40,37 @@ bool CheckEvent(crossdesk::ScrollWheelAxis axis, const WheelCase& test) {
   CFRelease(event);
   return ok;
 }
+
+bool CheckPointEvent(std::int32_t x, std::int32_t y) {
+  const auto event = crossdesk::CreatePointScrollEvent(x, y);
+  if (!event) return false;
+  const bool ok =
+      CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous) == 1 &&
+      CGEventGetIntegerValueField(event, kCGScrollWheelEventScrollPhase) == 0 &&
+      CGEventGetIntegerValueField(event, kCGScrollWheelEventMomentumPhase) == 0 &&
+      CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1) == y &&
+      CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2) == x;
+  CFRelease(event);
+  return ok;
+}
 #endif
+
+bool CheckCarry() {
+  crossdesk::ScrollPointCarry carry;
+  // Slow motion below one point per packet still moves.
+  const float slow[] = {0.4f, 0.4f, 0.4f, 0.4f, 0.4f};
+  const std::int32_t slow_out[] = {0, 0, 1, 0, 1};
+  for (int i = 0; i < 5; ++i)
+    if (carry.Take(slow[i]) != slow_out[i]) return false;
+  // A reversal drops the opposite fraction instead of cancelling motion.
+  if (carry.Take(-0.75f) != 0 || carry.Take(-0.5f) != -1) return false;
+  crossdesk::ScrollPointCarry whole;
+  if (whole.Take(12.0f) != 12 || whole.Take(-3.0f) != -3) return false;
+  if (whole.Take(std::numeric_limits<float>::quiet_NaN()) != 0) return false;
+  if (whole.Take(std::numeric_limits<float>::infinity()) != 0) return false;
+  if (whole.Take(1e12f) != std::numeric_limits<std::int32_t>::max()) return false;
+  return true;
+}
 
 }  // namespace
 
@@ -73,6 +104,18 @@ int main() {
     }
 #endif
   }
+  if (!CheckCarry()) {
+    std::cerr << "Unexpected scroll point carry\n";
+    return 1;
+  }
+#ifdef __APPLE__
+  for (const auto [x, y] : {std::pair{0, 1}, std::pair{-3, 0}, std::pair{7, -42}}) {
+    if (!CheckPointEvent(x, y)) {
+      std::cerr << "Unexpected point scroll fields for " << x << ", " << y << '\n';
+      return 1;
+    }
+  }
+#endif
   std::cout << "macOS scroll wheel delta: PASS\n";
   return 0;
 }

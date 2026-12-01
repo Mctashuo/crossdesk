@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 
@@ -16,5 +17,23 @@ constexpr std::int32_t ScrollStepsToPixels(int steps) {
   return static_cast<std::int32_t>(std::clamp<std::int64_t>(
       steps * kPixelsPerStep, Delta::min(), Delta::max()));
 }
+
+// Quartz takes whole points. Carry the fraction so slow trackpad motion,
+// often below one point per event, still adds up. A reversal starts fresh.
+class ScrollPointCarry {
+ public:
+  std::int32_t Take(float delta) {
+    if (!std::isfinite(delta)) return 0;
+    if (remainder_ * delta < 0) remainder_ = 0;
+    using Delta = std::numeric_limits<std::int32_t>;
+    const double total = std::clamp<double>(remainder_ + delta, Delta::min(), Delta::max());
+    const double whole = std::trunc(total);
+    remainder_ = total - whole;
+    return static_cast<std::int32_t>(whole);
+  }
+
+ private:
+  double remainder_ = 0;
+};
 
 }  // namespace crossdesk

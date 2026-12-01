@@ -231,12 +231,19 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       SetClickState(mouse_event, click_state);
       break;
     case MouseFlag::wheel_vertical:
-      mouse_event = CreatePixelScrollEvent(ScrollWheelAxis::vertical,
-                                           remote_action.m.s);
-      break;
     case MouseFlag::wheel_horizontal:
-      mouse_event = CreatePixelScrollEvent(ScrollWheelAxis::horizontal,
-                                           remote_action.m.s);
+      if (mouse.precise_scroll) {
+        const auto x = scroll_carry_x_.Take(mouse.scroll_x);
+        const auto y = scroll_carry_y_.Take(mouse.scroll_y);
+        // The fraction is retained for the next packet.
+        if (x == 0 && y == 0) return 0;
+        mouse_event = CreatePointScrollEvent(x, y);
+      } else {
+        mouse_event = CreatePixelScrollEvent(
+            mouse.flag == MouseFlag::wheel_vertical ? ScrollWheelAxis::vertical
+                                                    : ScrollWheelAxis::horizontal,
+            mouse.s);
+      }
       break;
     default:
       if (left_dragging_) {

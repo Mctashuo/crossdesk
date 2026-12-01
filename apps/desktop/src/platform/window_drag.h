@@ -9,6 +9,10 @@ namespace crossdesk {
 // left-mouse-down event. Returns false when no suitable native event exists.
 bool StartNativeWindowDrag();
 
+// Reads the trackpad or Magic Mouse scroll AppKit is dispatching, in logical
+// points. Returns false for a physical wheel or outside a scroll event.
+bool CurrentPreciseScrollDelta(float* delta_x, float* delta_y);
+
 // Gives a titled AppKit window an opaque white backing, preserving its resize
 // and fullscreen behavior. Returns false until its native window is ready.
 bool ConfigureWhiteWindowChrome(void* slint_view);

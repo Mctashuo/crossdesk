@@ -1,6 +1,7 @@
 #include "remote_input_dispatcher.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace crossdesk {
@@ -59,6 +60,25 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
         IsMove(*last.action) && !last.action->m.relative) {
       last.action = action;
       last.queued_at = Clock::now();
+      return Result::coalesced;
+    }
+  }
+  // A trackpad sends a scroll per display refresh. Merge a backlog into one
+  // distance so a stalled injector catches up instead of replaying it. A
+  // reversal stays separate: at a scroll boundary the net distance would lose
+  // the motion back. A sum beyond the packet limit would lose distance.
+  if (!completion && IsPreciseScroll(action) && !pending_.empty()) {
+    auto& last = pending_.back();
+    const auto mergeable = [](float queued, float next) {
+      return queued * next >= 0 &&
+             std::abs(queued + next) <= kMaxPreciseScrollDelta;
+    };
+    if (!last.completion && last.id == id && last.IsInput() &&
+        IsPreciseScroll(*last.action) &&
+        mergeable(last.action->m.scroll_x, action.m.scroll_x) &&
+        mergeable(last.action->m.scroll_y, action.m.scroll_y)) {
+      last.action->m.scroll_x += action.m.scroll_x;
+      last.action->m.scroll_y += action.m.scroll_y;
       return Result::coalesced;
     }
   }
@@ -135,6 +155,12 @@ void RemoteInputDispatcher::Stop() {
 
 bool RemoteInputDispatcher::IsMove(const RemoteAction& action) {
   return action.type == ControlType::mouse && action.m.flag == MouseFlag::move;
+}
+
+bool RemoteInputDispatcher::IsPreciseScroll(const RemoteAction& action) {
+  return action.type == ControlType::mouse && action.m.precise_scroll &&
+         (action.m.flag == MouseFlag::wheel_vertical ||
+          action.m.flag == MouseFlag::wheel_horizontal);
 }
 
 unsigned RemoteInputDispatcher::MouseUpMask(const RemoteAction& action) {

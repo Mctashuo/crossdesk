@@ -178,6 +178,14 @@ function setup_targets()
             add_frameworks("CoreGraphics", "CoreFoundation")
         end
 
+    target("remote_input_dispatcher_scroll_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_includedirs("apps/desktop/src/gui/features/input")
+        add_files("apps/desktop/tests/remote_input_dispatcher_scroll_test.cpp",
+            "apps/desktop/src/gui/features/input/remote_input_dispatcher.cpp")
+
     if is_os("macosx") then
         target("macos_keyboard_capturer_test")
             set_kind("binary")

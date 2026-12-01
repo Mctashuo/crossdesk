@@ -332,6 +332,19 @@ bool StartNativeWindowDrag() {
   }
 }
 
+bool CurrentPreciseScrollDelta(float *delta_x, float *delta_y) {
+  @autoreleasepool {
+    NSEvent *event = [[NSApplication sharedApplication] currentEvent];
+    if (event == nil || event.type != NSEventTypeScrollWheel ||
+        !event.hasPreciseScrollingDeltas) {
+      return false;
+    }
+    *delta_x = float(event.scrollingDeltaX);
+    *delta_y = float(event.scrollingDeltaY);
+    return true;
+  }
+}
+
 float MainWindowInitialPositionYOffset() {
   @autoreleasepool {
     const NSRect content = NSMakeRect(0, 0, 640, 486);
