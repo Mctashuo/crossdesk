@@ -265,6 +265,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           object["mouse"]["phase"] = static_cast<int>(action.m.scroll_phase);
         if (action.m.momentum_phase != MomentumPhase::none)
           object["mouse"]["momentum"] = static_cast<int>(action.m.momentum_phase);
+        if (action.m.scroll_time_us > 0)
+          object["mouse"]["time_us"] = action.m.scroll_time_us;
       }
       if (action.pointer_sequence) object["mouse"]["seq"] = action.pointer_sequence;
       break;
@@ -494,8 +496,9 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.m.scroll_x = output.m.scroll_y = 0.f;
         output.m.scroll_phase = ScrollPhase::none;
         output.m.momentum_phase = MomentumPhase::none;
+        output.m.scroll_time_us = 0;
         if (output.m.precise_scroll) {
-          int64_t phase = 0, momentum = 0;
+          int64_t phase = 0, momentum = 0, time_us = 0;
           if (!ReadMouseDelta(mouse, "scroll_x", output.m.scroll_x) ||
               !ReadMouseDelta(mouse, "scroll_y", output.m.scroll_y) ||
               std::abs(output.m.scroll_x) > kMaxPreciseScrollDelta ||
@@ -503,8 +506,11 @@ bool RemoteAction::FromJson(const std::string& json_string,
               (mouse.contains("phase") &&
                !ReadInteger(mouse, "phase", 0, int64_t(ScrollPhase::may_begin), phase)) ||
               (mouse.contains("momentum") &&
-               !ReadInteger(mouse, "momentum", 0, int64_t(MomentumPhase::ended), momentum)))
+               !ReadInteger(mouse, "momentum", 0, int64_t(MomentumPhase::ended), momentum)) ||
+              (mouse.contains("time_us") &&
+               !ReadInteger(mouse, "time_us", 0, INT64_MAX, time_us)))
             return false;
+          output.m.scroll_time_us = time_us;
           output.m.scroll_phase = ScrollPhase(phase);
           output.m.momentum_phase = MomentumPhase(momentum);
         }

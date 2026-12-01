@@ -341,6 +341,8 @@ bool CurrentPreciseScroll(PreciseScroll *scroll) {
     }
     scroll->delta_x = float(event.scrollingDeltaX);
     scroll->delta_y = float(event.scrollingDeltaY);
+    // The device's timing, before main-thread delays add their own jitter.
+    scroll->time_us = std::llround(event.timestamp * 1e6);
     // A stationary finger continues the current stage.
     const NSEventPhase phase = event.phase;
     scroll->phase = phase & NSEventPhaseBegan       ? ScrollPhase::began

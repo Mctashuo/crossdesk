@@ -95,6 +95,9 @@ struct Mouse {
   float scroll_y;
   ScrollPhase scroll_phase;
   MomentumPhase momentum_phase;
+  // Controller event time in microseconds on its own clock, or 0. Only the
+  // spacing between packets is meaningful.
+  int64_t scroll_time_us;
 };
 
 struct Key {

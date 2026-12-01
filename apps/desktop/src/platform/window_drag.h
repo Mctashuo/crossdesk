@@ -16,6 +16,7 @@ struct PreciseScroll {
   float delta_y = 0;
   ScrollPhase phase = ScrollPhase::none;
   MomentumPhase momentum_phase = MomentumPhase::none;
+  int64_t time_us = 0;  // Event time since system startup.
 };
 // Reads the trackpad or Magic Mouse scroll AppKit is dispatching. Returns
 // false for a physical wheel or outside a scroll event.

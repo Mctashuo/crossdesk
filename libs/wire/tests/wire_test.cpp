@@ -156,9 +156,20 @@ int main() {
                    parsed_mouse.m.scroll_phase == crossdesk::ScrollPhase::ended &&
                    parsed_mouse.m.momentum_phase == crossdesk::MomentumPhase::changed,
                "scroll stages should survive a JSON round trip");
+  precise.m.scroll_time_us = 123'456'789'012;
+  ok &= Expect(parsed_mouse.from_json(precise.to_json()) &&
+                   parsed_mouse.m.scroll_time_us == 123'456'789'012,
+               "scroll time should survive a JSON round trip");
+  precise.m.scroll_time_us = 0;
+  ok &= Expect(precise.to_json().find("time_us") == std::string::npos &&
+                   parsed_mouse.from_json(precise.to_json()) &&
+                   parsed_mouse.m.scroll_time_us == 0,
+               "a missing scroll time should decode as zero");
   precise.m.scroll_phase = crossdesk::ScrollPhase::none;
   precise.m.momentum_phase = crossdesk::MomentumPhase::none;
   for (const auto& field : std::vector<std::string>{
+           "\"time_us\":-1", "\"time_us\":1.5", "\"time_us\":\"1\"",
+           "\"time_us\":18446744073709551615",
            "\"phase\":6", "\"phase\":-1", "\"phase\":\"1\"", "\"phase\":1.5",
            "\"momentum\":4", "\"momentum\":null"}) {
     ok &= Expect(!parsed_mouse.from_json(

@@ -1,8 +1,11 @@
 #include "remote_input_dispatcher.h"
+#include "scroll_pacer.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -29,7 +32,88 @@ bool Expect(bool condition, const char* message) {
 
 }  // namespace
 
+bool CheckPacer() {
+  using namespace std::chrono;
+  using Pacer = crossdesk::ScrollPacer;
+  const auto t0 = Pacer::Clock::now();
+  bool ok = true;
+  Pacer pacer;
+  // A burst of packets created 16 ms apart replays at that spacing.
+  ok &= Expect(pacer.Schedule(t0, 1'000'000, true) == t0 + Pacer::kDelay, "first packet");
+  ok &= Expect(pacer.Schedule(t0 + 30ms, 1'016'000, false) == t0 + Pacer::kDelay + 16ms,
+               "on-time packet keeps its spacing");
+  ok &= Expect(pacer.Schedule(t0 + 30ms, 1'032'000, false) == t0 + Pacer::kDelay + 32ms,
+               "burst packet keeps its spacing");
+  // A packet later than the buffer plays at once, and the next follows it.
+  ok &= Expect(pacer.Schedule(t0 + 200ms, 1'048'000, false) == t0 + 200ms, "late packet");
+  ok &= Expect(pacer.Schedule(t0 + 200ms, 1'064'000, false) == t0 + 216ms,
+               "packet after a late one keeps its spacing");
+  // Delay beyond the limit is trimmed back to the buffer.
+  ok &= Expect(pacer.Schedule(t0 + 201ms, 1'200'000, false) == t0 + 201ms + Pacer::kDelay,
+               "excess delay is trimmed");
+  // A pause, a new gesture or a clock step starts a new timeline.
+  ok &= Expect(pacer.Schedule(t0 + 300ms, 2'000'000, false) == t0 + 300ms + Pacer::kDelay,
+               "pause re-anchors");
+  ok &= Expect(pacer.Schedule(t0 + 301ms, 2'016'000, true) == t0 + 301ms + Pacer::kDelay,
+               "gesture start re-anchors");
+  ok &= Expect(pacer.Schedule(t0 + 302ms, 1'000'000, false) == t0 + 302ms + Pacer::kDelay,
+               "clock step re-anchors");
+  return ok;
+}
+
+bool CheckPacedDispatch() {
+  using namespace std::chrono;
+  using Clock = steady_clock;
+  std::mutex mutex;
+  std::vector<std::pair<Clock::time_point, crossdesk::RemoteAction>> applied;
+  crossdesk::RemoteInputDispatcher dispatcher(
+      [&](const std::string&, const crossdesk::RemoteAction& action) {
+        std::lock_guard lock(mutex);
+        applied.emplace_back(Clock::now(), action);
+        return crossdesk::InputOutcome::applied;
+      },
+      [](const std::string&) { return crossdesk::InputOutcome::applied; });
+  dispatcher.Connect("a");
+  // Packets created 16 ms apart: the first arrives on time, the next three
+  // late and together, as after a network stall.
+  Clock::time_point pushed[4];
+  for (int i = 0; i < 4; ++i) {
+    if (i == 1) std::this_thread::sleep_until(pushed[0] + 48ms);
+    pushed[i] = Clock::now();
+    auto scroll = Scroll(0, 1, true,
+                         i ? crossdesk::ScrollPhase::changed : crossdesk::ScrollPhase::began);
+    scroll.m.scroll_time_us = 5'000'000 + i * 16'000;
+    dispatcher.Push("a", scroll);
+  }
+  crossdesk::RemoteAction click{};
+  click.type = crossdesk::ControlType::mouse;
+  click.m.flag = crossdesk::MouseFlag::left_down;
+  dispatcher.Push("a", click);
+  dispatcher.WaitIdle();
+  dispatcher.Stop();
+
+  std::lock_guard lock(mutex);
+  bool ok = Expect(applied.size() == 5, "paced burst should not merge");
+  if (applied.size() != 5) return false;
+  ok &= Expect(applied[4].second.m.flag == crossdesk::MouseFlag::left_down,
+               "a click must not overtake paced scroll");
+  // On time after the buffer; the late burst replays 16 ms apart from the
+  // first late packet instead of all at once.
+  const Clock::time_point expected[] = {pushed[0] + crossdesk::ScrollPacer::kDelay,
+                                        pushed[1], pushed[1] + 16ms, pushed[1] + 32ms};
+  for (int i = 0; i < 4; ++i) {
+    const auto late = duration_cast<microseconds>(applied[i].first - expected[i]);
+    // Never early; within a few ms of schedule on a precise timer.
+    if (late < 0us || late >= 4ms) {
+      std::cerr << "packet " << i << " late by " << late.count() << " us\n";
+      ok = false;
+    }
+  }
+  return ok;
+}
+
 int main() {
+  if (!CheckPacer() || !CheckPacedDispatch()) return 1;
   using crossdesk::RemoteInputDispatcher;
   std::mutex mutex;
   std::condition_variable changed;

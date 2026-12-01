@@ -23,6 +23,7 @@
 #include <unordered_set>
 
 #include "input_outcome.h"
+#include "scroll_pacer.h"
 
 namespace crossdesk {
 
@@ -71,6 +72,8 @@ class RemoteInputDispatcher {
     // buttons.
     unsigned mouse_mask = 0;
     Completion completion;
+    // Paced trackpad scroll waits until then, holding later input behind it.
+    Clock::time_point due{};
     bool IsReset() const { return kind == ItemKind::reset_display; }
     bool IsInput() const { return kind == ItemKind::input; }
     bool IsCleanup() const { return kind == ItemKind::cleanup; }
@@ -116,7 +119,10 @@ class RemoteInputDispatcher {
   std::unordered_map<std::string, uint64_t> last_pointer_sequence_;
   std::unordered_map<std::string, Retry> retries_;
   std::unordered_map<std::string, LogState> logs_;
+  std::unordered_map<std::string, ScrollPacer> scroll_pacers_;
   bool last_was_retry_ = false;
+  // When the queue head is a paced scroll, the time it becomes runnable.
+  std::optional<Clock::time_point> input_due_;
   bool stopping_ = false;
   bool executing_ = false;
   std::once_flag stop_once_;

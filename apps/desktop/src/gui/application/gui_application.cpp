@@ -6085,6 +6085,7 @@ void GuiApplication::SendScrollInput(float delta_x, float delta_y, float x,
     action.m.scroll_y = delta_y;
     action.m.scroll_phase = native.phase;
     action.m.momentum_phase = native.momentum_phase;
+    action.m.scroll_time_us = native.time_us;
   }
 #endif
   ui_->pointer_x = point->x;

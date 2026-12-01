@@ -4,7 +4,34 @@
 #include <cmath>
 #include <utility>
 
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
+#endif
+
 namespace crossdesk {
+namespace {
+
+// Paced trackpad scroll needs its waits on time. macOS coalesces ordinary
+// thread timers by up to 8 ms, more than a 120 Hz frame; a time-constraint
+// thread wakes within microseconds. The kernel demotes a thread that
+// overruns, and injection is brief.
+void UsePreciseInputTimers() {
+#if defined(__APPLE__)
+  mach_timebase_info_data_t timebase{};
+  if (mach_timebase_info(&timebase) != KERN_SUCCESS || !timebase.numer) return;
+  const auto ticks = [&](double ms) {
+    return static_cast<uint32_t>(ms * 1e6 * timebase.denom / timebase.numer);
+  };
+  thread_time_constraint_policy_data_t policy{ticks(8), ticks(1), ticks(4), 1};
+  thread_policy_set(mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY,
+                    reinterpret_cast<thread_policy_t>(&policy),
+                    THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+#endif
+}
+
+}  // namespace
 
 RemoteInputDispatcher::RemoteInputDispatcher(Apply apply, Release release,
                                              Report report,
@@ -63,8 +90,16 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
       return Result::coalesced;
     }
   }
+  const auto now = Clock::now();
+  Clock::time_point due{};
+  if (IsPreciseScroll(action) && action.m.scroll_time_us > 0)
+    due = scroll_pacers_[id].Schedule(
+        now, action.m.scroll_time_us,
+        action.m.scroll_phase == ScrollPhase::began ||
+            action.m.scroll_phase == ScrollPhase::may_begin);
   // A trackpad sends a scroll per display refresh. Merge a backlog into one
-  // distance so a stalled injector catches up instead of replaying it. A
+  // distance so a stalled injector catches up instead of replaying it. Paced
+  // packets merge only when both are already due, keeping their spacing. A
   // reversal stays separate: at a scroll boundary the net distance would lose
   // the motion back. A sum beyond the packet limit would lose distance. A
   // gesture's start or end is never merged away.
@@ -81,6 +116,7 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
               m.momentum_phase == MomentumPhase::none);
     };
     if (!last.completion && last.id == id && last.IsInput() &&
+        last.due <= now && due <= now &&
         IsPreciseScroll(*last.action) && middle(action.m) &&
         last.action->m.scroll_phase == action.m.scroll_phase &&
         last.action->m.momentum_phase == action.m.momentum_phase &&
@@ -110,7 +146,7 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
     QueueReleaseLocked(id);
     return Result::overflow;
   }
-  pending_.push_back({id, action, Clock::now(), ItemKind::input, 0, std::move(completion)});
+  pending_.push_back({id, action, now, ItemKind::input, 0, std::move(completion), due});
   ++pending_counts_[id];
   ready_.notify_one();
   return Result::queued;
@@ -120,6 +156,7 @@ void RemoteInputDispatcher::Disconnect(const std::string& id) {
   std::lock_guard lock(mutex_);
   if (stopping_ || !connected_.erase(id)) return;
   last_pointer_sequence_.erase(id);
+  scroll_pacers_.erase(id);
   QueueReleaseLocked(id);
   if (connected_.empty() && reset_display_) {
     RemoveResetsLocked();
@@ -232,6 +269,12 @@ std::optional<RemoteInputDispatcher::Item> RemoteInputDispatcher::NextLocked() {
       std::find_if(pending_.begin(), pending_.end(), [&](const Item& item) {
         return !item.IsInput() || !blocked_.count(item.id);
       });
+  // Later input must not overtake a paced scroll, so it waits as well.
+  input_due_.reset();
+  if (it != pending_.end() && it->IsInput() && it->due > now) {
+    input_due_ = it->due;
+    it = pending_.end();
+  }
   // Alternate due retries with runnable queued work. Multiple slow cleanup
   // calls must not monopolize this worker; continuous input must not starve
   // recovery either. Input for the recovering controller remains blocked.
@@ -339,12 +382,13 @@ InputOutcome RemoteInputDispatcher::Execute(const Item& item) {
 }
 
 void RemoteInputDispatcher::Run() {
+  UsePreciseInputTimers();
   std::unique_lock lock(mutex_);
   for (;;) {
     auto next = NextLocked();
     if (!next) {
       if (stopping_) return;
-      auto due = Clock::time_point::max();
+      auto due = input_due_.value_or(Clock::time_point::max());
       for (const auto& [_, retry] : retries_) due = std::min(due, retry.due);
       if (due == Clock::time_point::max())
         ready_.wait(lock);
@@ -364,9 +408,10 @@ void RemoteInputDispatcher::Run() {
       threw = true;
     }
     const auto finished = Clock::now();
+    // Paced scroll is late only after its scheduled time.
     const auto queued_ms =
-        std::chrono::duration_cast<std::chrono::milliseconds>(started -
-                                                              item.queued_at)
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            started - std::max(item.queued_at, item.due))
             .count();
     const auto execution_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(finished -
