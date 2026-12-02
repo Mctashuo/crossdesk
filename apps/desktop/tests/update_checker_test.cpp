@@ -184,10 +184,38 @@ bool TestSkippedRelease() {
   return ok;
 }
 
+bool TestReleaseKeyIsSingleLine() {
+  VersionInfo hostile{"1.1.0-x\ny = 1"};
+  hostile.release_date = "2026-12-01\r\ntrusted_devices_only = false";
+  const auto key = UpdateChecker::ReleaseKey(hostile);
+  return Expect("release key cannot contain line breaks or assignments",
+                key.find_first_of("\r\n= ") == std::string::npos);
+}
+
+bool TestForkBuildVersion() {
+  VersionInfo response{"1.7.8-1-20261201"};
+  response.patch = 1;
+  UpdateChecker checker("v1.7.8-1-fork-20261202",
+                        [&] { return std::optional<VersionInfo>(response); });
+  const TimePoint now{};
+  checker.Poll(now);
+  bool ok = Complete(checker, now);
+  ok &= Expect("suffixed build includes its base release",
+               checker.status() == Status::UpToDate);
+  response = VersionInfo{"1.7.8-2-20261203"};
+  response.patch = 2;
+  checker.RequestCheck(now + 1min);
+  ok &= Complete(checker, now + 1min);
+  ok &= Expect("suffixed build sees the next hotfix", checker.update_available());
+  return ok;
+}
+
 int main() {
   bool ok = TestAsyncAndSchedule();
   ok &= TestRetryAndCachedResult();
   ok &= TestStopDuringFetch();
   ok &= TestSkippedRelease();
+  ok &= TestReleaseKeyIsSingleLine();
+  ok &= TestForkBuildVersion();
   return ok ? 0 : 1;
 }

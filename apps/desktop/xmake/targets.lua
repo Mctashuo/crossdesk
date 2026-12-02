@@ -478,6 +478,12 @@ function setup_targets()
         add_deps("version_checker")
         add_files("apps/desktop/tests/update_checker_test.cpp")
 
+    target("config_center_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("config_center")
+        add_files("apps/desktop/tests/config_center_test.cpp")
+
     target("privacy")
         set_kind("object")
         add_deps("rd_log", "crossdesk_wire")

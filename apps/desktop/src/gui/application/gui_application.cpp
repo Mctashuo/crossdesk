@@ -3387,6 +3387,14 @@ void GuiApplication::PollUpdateCheck() {
   release_notes_ = info.release_notes;
   release_date_ = info.release_date;
   update_available_ = update_checker_->update_available();
+  // Dismissing or skipping replaces the dialog's Slint binding. Open it again
+  // when a different release is published while the client keeps running.
+  std::string release = UpdateChecker::ReleaseKey(info);
+  if (!offered_release_.empty() && offered_release_ != release &&
+      update_available_ && !update_checker_->update_skipped()) {
+    ui_->main->set_update_open(true);
+  }
+  offered_release_ = std::move(release);
   std::vector<ui::ReleaseNoteBlock> blocks;
   for (const auto& parsed : release_notes_text::Parse(release_notes_)) {
     ui::ReleaseNoteBlock block;

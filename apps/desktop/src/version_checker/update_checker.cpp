@@ -74,7 +74,25 @@ bool UpdateChecker::Poll(TimePoint now) {
 }
 
 std::string UpdateChecker::ReleaseKey(const VersionInfo& info) {
-  return info.version + "|" + info.release_date + "|" + std::to_string(info.patch);
+  // Manifest text is untrusted and this key is persisted in an INI file, so
+  // encode everything outside a fixed single-line character set.
+  const auto encode = [](const std::string& text) {
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string encoded;
+    for (const unsigned char ch : text) {
+      if ((ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') ||
+          (ch >= 'a' && ch <= 'z') || ch == '.' || ch == '-' || ch == '+') {
+        encoded += static_cast<char>(ch);
+      } else {
+        encoded += '%';
+        encoded += hex[ch >> 4];
+        encoded += hex[ch & 15];
+      }
+    }
+    return encoded;
+  };
+  return encode(info.version) + "|" + encode(info.release_date) + "|" +
+         std::to_string(info.patch);
 }
 
 bool UpdateChecker::update_skipped() const {

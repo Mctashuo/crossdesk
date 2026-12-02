@@ -351,6 +351,16 @@ int ConfigCenter::CommitIni(bool warn_only) {
 
 int ConfigCenter::StoreValues(
     std::initializer_list<std::pair<const char*, std::string>> values) {
+  // The INI writer emits values verbatim. A line break would inject another
+  // setting that overrides the real one on the next load.
+  for (const auto& value : values) {
+    if (std::any_of(value.second.begin(), value.second.end(), [](unsigned char ch) {
+          return (ch < 32 && ch != '\t') || ch == 127;
+        })) {
+      LOG_ERROR("Rejected control characters in configuration key {}", value.first);
+      return -1;
+    }
+  }
   std::vector<std::pair<const char*, std::optional<std::string>>> previous;
   for (const auto& value : values) {
     const char* old = ini_->GetValue(section_, value.first, nullptr);

@@ -1092,7 +1092,7 @@ export component MainWindow inherits Window {
     out property <bool> can-show-release-welcome: !root.release-welcome-open
         && root.main-unobstructed;
     // Follow the first available update. Dismissing the dialog replaces this
-    // binding, so background checks do not reopen it during this launch.
+    // binding; the application reopens it only for a different release.
     in-out property <bool> update-open: root.update-available && !root.update-skipped;
     private property <bool> update-dialog-visible:
         root.update-open && root.update-available
