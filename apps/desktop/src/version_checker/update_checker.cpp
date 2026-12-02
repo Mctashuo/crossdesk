@@ -73,6 +73,15 @@ bool UpdateChecker::Poll(TimePoint now) {
   return true;
 }
 
+std::string UpdateChecker::ReleaseKey(const VersionInfo& info) {
+  return info.version + "|" + info.release_date + "|" + std::to_string(info.patch);
+}
+
+bool UpdateChecker::update_skipped() const {
+  return update_available_ && latest_ && !skipped_release_.empty() &&
+         ReleaseKey(*latest_) == skipped_release_;
+}
+
 void UpdateChecker::ScheduleRetry(TimePoint now) {
   constexpr std::chrono::minutes delays[] = {5min, 30min, 60min};
   next_check_ = now + delays[std::min(failures_, 2u)];

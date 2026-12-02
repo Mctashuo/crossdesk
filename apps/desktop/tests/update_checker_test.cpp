@@ -154,9 +154,40 @@ bool TestStopDuringFetch() {
 
 }  // namespace
 
+bool TestSkippedRelease() {
+  VersionInfo next{"1.1.0"};
+  next.release_date = "2026-12-01";
+  next.patch = 0;
+  VersionInfo hotfix = next;
+  hotfix.release_date = "2026-12-02";
+  hotfix.patch = 1;
+  VersionInfo response = next;
+  UpdateChecker checker("1.0.0", [&] { return std::optional<VersionInfo>(response); });
+  const TimePoint now{};
+  checker.SetSkippedRelease(UpdateChecker::ReleaseKey(next));
+  checker.Poll(now);
+  bool ok = Complete(checker, now);
+  ok &= Expect("skipped release is still reported as available",
+               checker.update_available() && checker.update_skipped());
+  response = hotfix;
+  ok &= Expect("manual check after skip starts", checker.RequestCheck(now + 1min));
+  ok &= Complete(checker, now + 1min);
+  ok &= Expect("a later hotfix of the same version is not skipped",
+               checker.update_available() && !checker.update_skipped());
+  checker.SetSkippedRelease(UpdateChecker::ReleaseKey(hotfix));
+  ok &= Expect("skipping the hotfix applies immediately", checker.update_skipped());
+  response = VersionInfo{"1.0.0"};
+  ok &= Expect("check after release rollback starts", checker.RequestCheck(now + 2min));
+  ok &= Complete(checker, now + 2min);
+  ok &= Expect("up-to-date result is never reported as skipped",
+               !checker.update_available() && !checker.update_skipped());
+  return ok;
+}
+
 int main() {
   bool ok = TestAsyncAndSchedule();
   ok &= TestRetryAndCachedResult();
   ok &= TestStopDuringFetch();
+  ok &= TestSkippedRelease();
   return ok ? 0 : 1;
 }

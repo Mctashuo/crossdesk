@@ -1427,6 +1427,7 @@ int GuiApplication::Run(bool login_launch) {
 #endif
   InitializeModules();
   update_checker_ = std::make_unique<UpdateChecker>(CROSSDESK_VERSION);
+  update_checker_->SetSkippedRelease(config_center_->GetSkippedUpdateRelease());
 #if CROSSDESK_HAS_UPDATER
   updater_ = std::make_unique<updater::Controller>(path_manager_->GetCachePath());
 #endif
@@ -2418,6 +2419,18 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         config_center_->SetLastPresentedRelease(CROSSDESK_VERSION) != 0) {
       LOG_WARN("Could not persist the displayed release version");
     }
+  });
+  main->on_skip_update_version([this] {
+    const auto& latest = update_checker_->latest();
+    if (!latest) return;
+    const std::string release = UpdateChecker::ReleaseKey(*latest);
+    // Skip for this launch even if the setting cannot be saved.
+    if (config_center_->SetSkippedUpdateRelease(release) != 0)
+      LOG_WARN("Could not persist the skipped update release");
+    update_checker_->SetSkippedRelease(release);
+    for (const auto& window : {ui_->main, ui_->wall})
+      window->set_update_open(false);
+    SyncMainWindow();
   });
   main->on_check_for_updates([this] {
     update_checker_->RequestCheck();
@@ -3965,6 +3978,9 @@ void GuiApplication::SyncMainWindow() {
     main->set_signal_reconnecting(signal_reconnecting);
     main->set_signal_tls_error(signal_status_ ==
                                     MiniRtcSignalStatus::MiniRtcSignalTlsCertError);
+    // Set before availability so the dialog binding never sees a skipped
+    // release as a new one.
+    main->set_update_skipped(update_checker_->update_skipped());
     main->set_update_available(update_available_);
     switch (update_checker_->status()) {
       case UpdateChecker::Status::Idle:

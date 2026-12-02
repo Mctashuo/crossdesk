@@ -41,12 +41,19 @@ class UpdateChecker {
 
   Status status() const { return status_; }
   bool update_available() const { return update_available_; }
+  // Identifies one published release, including its hotfix metadata, so a
+  // later hotfix of the same version is treated as a new release.
+  static std::string ReleaseKey(const VersionInfo& info);
+  void SetSkippedRelease(std::string key) { skipped_release_ = std::move(key); }
+  // True while the newer release is the one the user chose to skip.
+  bool update_skipped() const;
   const std::optional<VersionInfo>& latest() const { return latest_; }
 
  private:
   void ScheduleRetry(TimePoint now);
 
   std::string current_version_;
+  std::string skipped_release_;
   Fetch fetch_;
   std::future<std::optional<VersionInfo>> pending_;
   std::optional<VersionInfo> latest_;

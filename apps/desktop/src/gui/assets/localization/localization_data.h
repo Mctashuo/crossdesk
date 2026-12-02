@@ -663,6 +663,7 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"当前正在使用麦克风，请先关闭后再卸载。", {"当前正在使用麦克风，请先关闭后再卸载。", "Microphone is in use. Turn it off before uninstalling.", "Микрофон используется. Выключите его перед удалением.", "目前正在使用麥克風，請先關閉後再解除安裝。", "マイクを使用中です。オフにしてからアンインストールしてください。", "마이크를 사용 중입니다. 끈 뒤 제거하세요.", "Das Mikrofon wird verwendet. Schalte es vor dem Deinstallieren aus.", "Le micro est utilisé. Désactivez-le avant de désinstaller.", "El micrófono está en uso. Desactívalo antes de desinstalar.", "O microfone está em uso. Desative-o antes de desinstalar.", "Mikrofon kullanımda. Kaldırmadan önce kapatın.", "המיקרופון בשימוש. כבו אותו לפני ההסרה."}},
   {"{0} 正在使用麦克风", {"{0} 正在使用麦克风", "{0} is using microphone", "{0} использует микрофон", "{0} 正在使用麥克風", "{0} がマイクを使用中", "{0} 님이 마이크 사용 중", "{0} verwendet das Mikrofon", "{0} utilise le micro", "{0} está usando el micrófono", "{0} está usando o microfone", "{0} mikrofonu kullanıyor", "{0} משתמש/ת במיקרופון"}},
   {"控制端正在使用麦克风", {"控制端正在使用麦克风", "Controller is using microphone", "Контроллер использует микрофон", "控制端正在使用麥克風", "コントローラーがマイクを使用中", "제어 기기가 마이크 사용 중", "Ein Controller verwendet das Mikrofon", "Un contrôleur utilise le micro", "Un controlador está usando el micrófono", "Um controlador está usando o microfone", "Denetleyici mikrofonu kullanıyor", "בקר משתמש במיקרופון"}},
+  {"跳过此版本", {"跳过此版本", "Skip this version", "Пропустить эту версию", "略過此版本", "このバージョンをスキップ", "이 버전 건너뛰기", "Diese Version überspringen", "Ignorer cette version", "Omitir esta versión", "Pular esta versão", "Bu sürümü atla", "דילוג על גרסה זו"}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1023,6 +1024,7 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"microphone_using_named", "{0} 正在使用麦克风"},
   {"microphone_using", "控制端正在使用麦克风"},
   {"microphone_turn_off_short", "关闭"},
+  {"skip_this_version", "跳过此版本"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1631,7 +1633,8 @@ inline constexpr const char* kSlintLiterals[] = {
   X(microphone_in_use) \
   X(microphone_using_named) \
   X(microphone_using) \
-  X(microphone_turn_off_short)
+  X(microphone_turn_off_short) \
+  X(skip_this_version)
 
 }  // namespace localization
 }  // namespace crossdesk

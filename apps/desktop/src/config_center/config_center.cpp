@@ -291,6 +291,8 @@ int ConfigCenter::Load(LoadMode mode) {
   last_presented_release_ = ini_->GetValue(
       section_, "last_presented_release",
       ini_->GetValue(section_, "sponsorship_prompt_dismissed_version", ""));
+  skipped_update_release_ =
+      ini_->GetValue(section_, "skipped_update_release", "");
 
   const char* file_transfer_save_path_value =
       ini_->GetValue(section_, "file_transfer_save_path", nullptr);
@@ -416,6 +418,8 @@ int ConfigCenter::Save() {
                     portable_service_prompt_suppressed_);
   ini_->SetValue(section_, "last_presented_release",
                 last_presented_release_.c_str());
+  ini_->SetValue(section_, "skipped_update_release",
+                skipped_update_release_.c_str());
 
   ini_->SetValue(section_, "file_transfer_save_path",
                 file_transfer_save_path_.c_str());
@@ -903,6 +907,15 @@ int ConfigCenter::SetLastPresentedRelease(const std::string& version) {
   return 0;
 }
 
+int ConfigCenter::SetSkippedUpdateRelease(const std::string& release) {
+  if (release.empty() ||
+      StoreValues({{"skipped_update_release", release}}) != 0) {
+    return -1;
+  }
+  skipped_update_release_ = release;
+  return 0;
+}
+
 // getters
 
 ConfigCenter::LANGUAGE ConfigCenter::GetLanguage() const { return language_; }
@@ -984,6 +997,10 @@ bool ConfigCenter::IsPortableServicePromptSuppressed() const {
 
 std::string ConfigCenter::GetLastPresentedRelease() const {
   return last_presented_release_;
+}
+
+std::string ConfigCenter::GetSkippedUpdateRelease() const {
+  return skipped_update_release_;
 }
 
 int ConfigCenter::SetFileTransferSavePath(const std::string& path) {

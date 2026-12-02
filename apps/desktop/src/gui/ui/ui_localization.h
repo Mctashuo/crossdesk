@@ -279,6 +279,7 @@ inline int ApplyMainWindowStrings(
   strings.set_access_website(Text(localization::access_website[language]));
   strings.set_release_date_label(Text(localization::release_date[language]));
   strings.set_later(Text(localization::cancel[language]));
+  strings.set_skip_this_version(Text(localization::skip_this_version[language]));
   return language;
 }
 

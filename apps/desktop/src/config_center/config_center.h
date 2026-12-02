@@ -98,6 +98,7 @@ class ConfigCenter {
   int SetStreamWindowSize(const std::string& device, StreamWindowSize size);
   int SetPortableServicePromptSuppressed(bool suppressed);
   int SetLastPresentedRelease(const std::string& version);
+  int SetSkippedUpdateRelease(const std::string& release);
   int SetFileTransferSavePath(const std::string& path);
 
   // read config
@@ -144,6 +145,7 @@ class ConfigCenter {
   std::optional<StreamWindowSize> GetStreamWindowSize(const std::string& device) const;
   bool IsPortableServicePromptSuppressed() const;
   std::string GetLastPresentedRelease() const;
+  std::string GetSkippedUpdateRelease() const;
   std::string GetFileTransferSavePath() const;
 
   int Load(LoadMode mode = LoadMode::RepairFile);
@@ -201,6 +203,7 @@ class ConfigCenter {
   std::map<std::string, int> device_wheel_sensitivity_;
   bool portable_service_prompt_suppressed_ = false;
   std::string last_presented_release_;
+  std::string skipped_update_release_;
   std::string file_transfer_save_path_ = "";
 };
 }  // namespace crossdesk

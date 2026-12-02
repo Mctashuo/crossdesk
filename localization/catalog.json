@@ -15413,6 +15413,20 @@
       "pt-BR": "Um controlador está usando o microfone",
       "tr": "Denetleyici mikrofonu kullanıyor",
       "he": "בקר משתמש במיקרופון"
+    },
+    "跳过此版本": {
+      "zh-Hans": "跳过此版本",
+      "en": "Skip this version",
+      "ru": "Пропустить эту версию",
+      "zh-Hant": "略過此版本",
+      "ja": "このバージョンをスキップ",
+      "ko": "이 버전 건너뛰기",
+      "de": "Diese Version überspringen",
+      "fr": "Ignorer cette version",
+      "es": "Omitir esta versión",
+      "pt-BR": "Pular esta versão",
+      "tr": "Bu sürümü atla",
+      "he": "דילוג על גרסה זו"
     }
   },
   "desktop": {
@@ -15771,7 +15785,8 @@
     "microphone_in_use": "当前正在使用麦克风，请先关闭后再卸载。",
     "microphone_using_named": "{0} 正在使用麦克风",
     "microphone_using": "控制端正在使用麦克风",
-    "microphone_turn_off_short": "关闭"
+    "microphone_turn_off_short": "关闭",
+    "skip_this_version": "跳过此版本"
   },
   "slint": [
     "此端口已被占用，",
@@ -16673,7 +16688,8 @@
       "{0} 正在使用麦克风，请先关闭后再卸载。",
       "当前正在使用麦克风，请先关闭后再卸载。",
       "{0} 正在使用麦克风",
-      "控制端正在使用麦克风"
+      "控制端正在使用麦克风",
+      "跳过此版本"
     ],
     "android": [
       " · 已完成",

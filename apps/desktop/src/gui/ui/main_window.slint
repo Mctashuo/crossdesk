@@ -194,6 +194,7 @@ export global UiStrings {
     in-out property <string> release-notes: "Release notes";
     in-out property <string> view-release-notes: "Release notes";
     in-out property <string> later: "Later";
+    in-out property <string> skip-this-version: "Skip this version";
     in-out property <string> download: "Download";
     in-out property <string> install-update: "Install update";
     in-out property <string> retry-update: "Retry update";
@@ -850,6 +851,9 @@ export component MainWindow inherits Window {
     callback read-all-announcements;
     callback load-more-announcements;
     in property <bool> update-available: false;
+    // The available release is one the user chose to skip: no automatic
+    // dialog or status bar badge until a newer release is published.
+    in property <bool> update-skipped: false;
     in property <bool> update-install-available: false;
     in property <bool> update-install-busy: false;
     in property <bool> update-install-failed: false;
@@ -1001,6 +1005,7 @@ export component MainWindow inherits Window {
     callback open-kofi-sponsor;
     callback dismiss-release-welcome;
     callback check-for-updates;
+    callback skip-update-version;
     callback signal-reconnect-requested(bool);
     callback connection-cancel;
     callback connection-acknowledge;
@@ -1088,7 +1093,7 @@ export component MainWindow inherits Window {
         && root.main-unobstructed;
     // Follow the first available update. Dismissing the dialog replaces this
     // binding, so background checks do not reopen it during this launch.
-    in-out property <bool> update-open: root.update-available;
+    in-out property <bool> update-open: root.update-available && !root.update-skipped;
     private property <bool> update-dialog-visible:
         root.update-open && root.update-available
         && !root.release-welcome-pending && !root.release-welcome-open;
@@ -2387,7 +2392,7 @@ export component MainWindow inherits Window {
                     font-size: 11px;
                     vertical-alignment: center;
                 }
-                if status-bar.show-version && root.update-available: WorkbenchButton {
+                if status-bar.show-version && root.update-available && !root.update-skipped: WorkbenchButton {
                     width: update-label-metrics.preferred-width + 20px;
                     height: 18px; border-radius: 9px;
                     text: UiStrings.new-version; text-size: 11px; text-color: #1d4ed8;
@@ -4135,8 +4140,16 @@ export component MainWindow inherits Window {
                         overflow: elide;
                     }
                     HorizontalLayout {
-                        alignment: end;
                         spacing: 8px;
+                        if !root.update-skipped: WorkbenchButton {
+                            width: max(88px, skip-version-metrics.preferred-width + 24px);
+                            height: 34px;
+                            enabled: !root.update-install-busy;
+                            text: UiStrings.skip-this-version;
+                            clicked => { root.skip-update-version(); }
+                            skip-version-metrics := Text { visible: false; text: UiStrings.skip-this-version; font-size: 12px; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
                         WorkbenchButton {
                             width: 88px;
                             height: 34px;
