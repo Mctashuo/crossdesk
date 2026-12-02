@@ -74,7 +74,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool ShutdownDrained();
   void RegisterStreams(MiniRtcPeerPtr* peer, size_t display_count);
   void ConnectLan(const std::string& address, unsigned port,
-                  std::string password, bool remember_password = false);
+                  std::string password, bool remember_password, bool background);
   int WithController(
       const std::string& id,
       const std::function<int(MiniRtcPeerPtr*, const std::string&)>& operation,
@@ -117,6 +117,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   int ForceSignalReconnect(bool register_device = false);
 
   void HandleRecentConnections();
+  void QueueIncomingHistory(const IncomingHistory& history);
+  void FlushIncomingHistory();
   void ReloadRecentConnections();
   void HandleConnectionStatusChange();
   void HandlePendingRejoins();
@@ -298,6 +300,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::mutex local_host_state_mutex_;
   std::map<std::string, nlohmann::json> local_controller_info_;
   std::map<std::string, uint64_t> mirrored_controllers_;
+  std::map<std::string, std::pair<uint64_t, IncomingHistory>> detached_mirror_history_;
   uint64_t next_controller_epoch_ = 0;
   uint64_t next_local_host_status_ = 0;
   uint64_t local_reconnect_request_ = 0;

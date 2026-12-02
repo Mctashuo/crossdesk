@@ -1,3 +1,4 @@
+import { accessibility } from '@kit.AccessibilityKit';
 import { RemoteShortcut, RemoteShortcuts } from './RemoteShortcuts';
 import { RemoteShortcutPanel, RemoteShortcutManager } from './RemoteShortcutPanel';
 import { tr } from './Localization';
@@ -8,9 +9,11 @@ import { MobileTheme, MobileSegment, MobileIcon, MobileIconButton } from './Mobi
 import { MobileGamePad } from './MobileGamePad';
 
 interface KeyRow { keys: string[]; }
+interface WarningObstacle { x: number; y: number; width: number; height: number; }
 const mouseBarWidth: number = 140;
 const mouseBarHeight: number = 68;
 const mousePointerLift: number = 24;
+const orbSize: number = 54;
 @Component
 export struct MobileRemoteView {
   @ObjectLink @Watch('stateChanged') state: MobileState;
@@ -24,13 +27,18 @@ export struct MobileRemoteView {
   @State private zoom: number = 1;
   @State private cursorX: number = 0;
   @State private cursorY: number = 0;
-  @State private orbX: number = 12;
-  @State private orbY: number = 100;
-  @State private menu: string = '';
+  @State private orbDockedLeft: boolean = false;
+  @State private orbDragX: number | undefined = undefined;
+  @State private orbY: number = 17;
+  @State private orbIdle: boolean = false;
+  @State @Watch('updateOrbIdleTimer') private menu: string = '';
   @State private menuHeight: number = 390;
+  @State private warningHeight: number = 48;
+  @State private mouseBarGlobal: TouchPoint | undefined = undefined;
+  @State private viewGlobal: TouchPoint = { x: 0, y: 0 };
+  private announcedWarning: string = '';
   @State private endpointsExpanded: boolean = false;
   @State private keyboardHeight: number = 220;
-  private orbPositioned: boolean = false;
   @State private keyboard: boolean = false;
   @State private computerKeyboard: boolean = false;
   @State private shortcutPanel: boolean = false;
@@ -47,12 +55,14 @@ export struct MobileRemoteView {
   @State private gameReset: number = 0;
   @State private mouseVisible: boolean = true;
   @State private mouseTip: TouchPoint = { x: 0, y: 0 };
+  @State private mouseBarPosition: TouchPoint = { x: 0, y: mousePointerLift };
   private savedPointer?: TouchPoint;
   private handleOffset: TouchPoint = { x: 0, y: 0 };
   @State private physicalCursor: boolean = false;
   @State private leftHeld: boolean = false;
   @State private rightHeld: boolean = false;
-  @State private wheelOffset: number = 0;
+  @State private wheelHeld: boolean = false;
+  @State private wheelPhase: number = 2;
   private surface: XComponentController = new XComponentController();
   private viewport: RemoteViewport = new RemoteViewport();
   private mouse: MouseInput = new MouseInput((x: number, y: number, flag: number, scroll: number) => {
@@ -70,10 +80,12 @@ export struct MobileRemoteView {
   private orbStartY: number = 0;
   private originX: number = 0;
   private originY: number = 0;
-  private orbMoved: boolean = false;
+  private orbPointer: number = -1;
+  private orbHovered: boolean = false;
+  private orbViewVisible: boolean = false;
+  private orbTimer: number = -1;
   private barTouches: Map<number, TouchObject> = new Map();
   private wheelY: number = 0;
-  private wheelLast: number = 0;
   private keyboardOriginX: number = 0;
   private keyboardOriginY: number = 0;
   aboutToAppear(): void {
@@ -87,8 +99,23 @@ export struct MobileRemoteView {
     if (item.service) this.controller?.sas(); else this.controller?.chord(item.key, item.modifiers);
   }
   private manageShortcuts(): void { this.controller?.release(); this.menu = ''; this.shortcutManager = true; }
-  aboutToDisappear(): void { this.release(); if (this.controller) this.controller.releaseInput = () => {}; this.controller?.surface('0'); }
+  aboutToDisappear(): void {
+    this.orbViewVisible = false;
+    clearTimeout(this.orbTimer);
+    this.release(); if (this.controller) this.controller.releaseInput = () => {}; this.controller?.surface('0');
+  }
   private stateChanged(): void {
+    this.viewport.fixedPicture = this.state.fixedPicture;
+    const warning = this.state.ready ? this.state.privacyWarning : '';
+    if (warning !== this.announcedWarning) {
+      this.announcedWarning = warning;
+      const context = this.getUIContext().getHostContext();
+      if (warning && context && accessibility.isOpenAccessibilitySync()) {
+        accessibility.sendAccessibilityEvent({ type: 'announceForAccessibilityNotInterrupt',
+          bundleName: context.applicationInfo.name, triggerAction: 'common',
+          textAnnouncedForAccessibility: warning }).catch(() => {});
+      }
+    }
     if (!this.state.supportsNativeTouch) this.nativeTouch = false;
     if (!this.state.ready) this.gameActive = false;
     if (!this.state.ready || this.state.modal === 'privacyUnlock') this.shortcutManager = false;
@@ -108,7 +135,7 @@ export struct MobileRemoteView {
   private release(): void {
     if (this.nativeInput.reset()) this.controller?.touchFrame([]);
     if (this.gameActive) this.gameReset++;
-    this.touches.cancel(); this.barTouches.clear(); this.leftHeld = this.rightHeld = false; this.modifiers = []; this.wheelOffset = 0;
+    this.touches.cancel(); this.barTouches.clear(); this.leftHeld = this.rightHeld = this.wheelHeld = false; this.modifiers = [];
     if (this.longTimer >= 0) clearTimeout(this.longTimer); this.longTimer = -1;
   }
   private fit(): void { this.viewport.fit(this.viewWidth, this.viewHeight, this.state.width, this.state.height); this.applyViewport(); }
@@ -131,17 +158,27 @@ export struct MobileRemoteView {
       { x: this.viewport.x(maxX - 8), y: this.viewport.y(maxY - 16) };
     this.mouse.virtualPointer = target;
     this.viewport.fitMouseBar(target.x, target.y, maxX, maxY);
-    const x = this.viewport.left() + target.x * this.viewport.width();
-    let y = this.viewport.top() + target.y * this.viewport.height();
+    const tipX = this.viewport.left() + target.x * this.viewport.width();
+    const projectedY = this.viewport.top() + target.y * this.viewport.height();
+    const fixed = this.viewport.fixedPicture;
+    const x = fixed ? clamp(tipX, 0, maxX) : tipX;
+    const topPadding = fixed ? 0 : mousePointerLift;
+    const maxBarY = Math.max(topPadding, this.viewHeight - mouseBarHeight - 8);
+    const above = projectedY - height;
+    let barY = projectedY + mousePointerLift;
+    if (fixed) barY = clamp(barY > maxBarY && above >= 0 ? above : barY, 0, maxBarY);
     if (this.keyboard) {
       const kb = this.keyboardPosition();
       if (x < kb.x + this.keyboardWidth() && x + mouseBarWidth > kb.x &&
-        y < kb.y + this.keyboardHeight && y + height > kb.y) {
-        const next = kb.y >= height + 6 ? kb.y - height - 6 : Math.min(maxY, kb.y + this.keyboardHeight + 6);
-        this.viewport.offsetY += next - y; y = next;
+        barY - topPadding < kb.y + this.keyboardHeight && barY + mouseBarHeight > kb.y) {
+        barY = kb.y >= mouseBarHeight + topPadding + 6 ? kb.y - mouseBarHeight - 6 :
+          Math.min(maxBarY, kb.y + this.keyboardHeight + 6 + topPadding);
       }
     }
-    if (x !== this.mouseTip.x || y !== this.mouseTip.y) this.mouseTip = { x: x, y: y };
+    const tipY = fixed ? projectedY : barY - mousePointerLift;
+    if (!fixed) this.viewport.offsetY += tipY - projectedY;
+    if (tipX !== this.mouseTip.x || tipY !== this.mouseTip.y) this.mouseTip = { x: tipX, y: tipY };
+    if (x !== this.mouseBarPosition.x || barY !== this.mouseBarPosition.y) this.mouseBarPosition = { x: x, y: barY };
   }
   private updateCursor(): void {
     this.cursorX = this.viewport.left() + this.mouse.x * this.viewport.width(); this.cursorY = this.viewport.top() + this.mouse.y * this.viewport.height();
@@ -176,15 +213,52 @@ export struct MobileRemoteView {
     if (button >= 0 && (event.action === MouseAction.Press || event.action === MouseAction.Release))
       this.mouse.physicalButton(button, event.action === MouseAction.Press);
   }
+  private orbX(): number {
+    return this.orbDragX ?? (this.orbDockedLeft ? 0 : Math.max(0, this.viewWidth - orbSize));
+  }
+  private setOrbIdle(idle: boolean): void {
+    if (this.orbIdle !== idle) {
+      this.getUIContext().animateTo({ duration: 160, curve: Curve.EaseOut }, () => { this.orbIdle = idle; });
+    }
+  }
+  private updateOrbIdleTimer(): void {
+    clearTimeout(this.orbTimer);
+    if (this.orbViewVisible && !this.menu && this.orbPointer < 0 && !this.orbHovered) {
+      if (!this.orbIdle) this.orbTimer = setTimeout(() => this.setOrbIdle(true), 3000);
+    } else {
+      this.setOrbIdle(false);
+    }
+  }
+  private finishOrbTouch(): void {
+    if (this.orbDragX !== undefined) {
+      this.orbDockedLeft = this.orbDragX + orbSize / 2 < this.viewWidth / 2;
+      this.orbDragX = undefined;
+    }
+    this.orbPointer = -1;
+    this.updateOrbIdleTimer();
+  }
   private orbTouch(event: TouchEvent): void {
-    const p = event.changedTouches[0]; if (!p) return;
-    if (event.type === TouchType.Down) { this.release(); this.orbStartX = p.screenX; this.orbStartY = p.screenY; this.originX = this.orbX; this.originY = this.orbY; this.orbMoved = false; }
+    if (event.type === TouchType.Cancel) { this.finishOrbTouch(); return; }
+    const p = event.changedTouches[0];
+    if (!p) return;
+    if (event.type === TouchType.Down && this.orbPointer < 0) {
+      this.release(); this.orbPointer = p.id; this.updateOrbIdleTimer();
+      this.orbStartX = p.screenX; this.orbStartY = p.screenY;
+      this.originX = this.orbX(); this.originY = this.orbY;
+    }
+    if (p.id !== this.orbPointer) return;
     if (event.type === TouchType.Move) {
       const dx = p.screenX - this.orbStartX, dy = p.screenY - this.orbStartY;
-      if (Math.hypot(dx, dy) > 4) { this.orbMoved = true; this.menu = ''; }
-      if (this.orbMoved) { this.orbX = clamp(this.originX + dx, 8, this.viewWidth - 62); this.orbY = clamp(this.originY + dy, 8, this.viewHeight - 62); }
+      if (this.orbDragX !== undefined || Math.hypot(dx, dy) > 4) {
+        this.menu = '';
+        this.orbDragX = clamp(this.originX + dx, 0, this.viewWidth - orbSize);
+        this.orbY = clamp(this.originY + dy, 8, this.viewHeight - orbSize - 8);
+      }
     }
-    if (event.type === TouchType.Up && !this.orbMoved) this.menu = this.menu ? '' : 'controls';
+    if (event.type === TouchType.Up) {
+      if (this.orbDragX === undefined) this.menu = this.menu ? '' : 'controls';
+      this.finishOrbTouch();
+    }
   }
   private barTouch(event: TouchEvent, button: number): void {
     const previous = this.barTouches.get(button);
@@ -192,17 +266,17 @@ export struct MobileRemoteView {
     if (event.type === TouchType.Cancel) {
       this.barTouches.delete(button);
       if (button !== 1) this.mouse.button(button === 0, false);
-      this.wheelOffset = 0;
     } else if (!p) return;
     else if (event.type === TouchType.Down && !previous) {
       this.barTouches.set(button, p);
-      if (button === 1) this.wheelY = this.wheelLast = p.screenY;
+      if (button === 1) this.wheelY = p.screenY;
       this.physicalCursor = false;
       if (button === 1) this.mouse.aimVirtualPointer();
       if (button !== 1) this.mouse.button(button === 0, true);
     } else if (event.type === TouchType.Move && previous) {
       if (button === 1) {
-        const delta = p.screenY - this.wheelY; this.wheelOffset = ((p.screenY - this.wheelLast) % 8 + 8) % 8;
+        const delta = p.screenY - this.wheelY;
+        this.wheelPhase = (this.wheelPhase + (p.screenY - previous.screenY) * 0.65) % 5;
         if (Math.abs(delta) > 8) { this.mouse.scroll(delta); this.wheelY = p.screenY; }
       } else if (this.mouse.held() && (p.screenX !== previous.screenX || p.screenY !== previous.screenY)) {
         this.moveMouseBar(p.screenX - previous.screenX, p.screenY - previous.screenY);
@@ -210,9 +284,10 @@ export struct MobileRemoteView {
       this.barTouches.set(button, p);
     } else if (event.type === TouchType.Up && previous) {
       this.barTouches.delete(button);
-      if (button !== 1) this.mouse.button(button === 0, false); this.wheelOffset = 0;
+      if (button !== 1) this.mouse.button(button === 0, false);
     }
     this.leftHeld = this.mouse.left; this.rightHeld = this.mouse.right;
+    this.wheelHeld = this.barTouches.has(1);
   }
   private action(index: number): void {
     if (index === 0) { this.keyboard = !this.keyboard; this.menu = ''; this.modifiers = []; if (this.keyboard) { this.keyboardX = (this.viewWidth - this.keyboardWidth()) / 2; this.keyboardY = Math.max(8, this.viewHeight - this.keyboardHeight - 20); } }
@@ -246,7 +321,7 @@ export struct MobileRemoteView {
   private icons(): string[] { return ['keyboard', 'mouse', 'mouse', 'display', 'sliders', this.state.muted ? 'muted' : 'audio', 'folder', 'chart', 'lock', 'clipboard', this.state.privacyEnabled ? 'eye_off' : 'eye', 'gamepad', 'mouse']; }
   private columns(): number { return this.viewHeight < 400 && this.viewWidth >= 400 ? 4 : 3; }
   private menuWidth(): number { return Math.max(1, Math.min(this.viewWidth - 16, this.columns() === 4 ? 380 : Math.max(280, Math.min(340, this.viewWidth - 160)))); }
-  private menuX(): number { return clamp(this.orbX > this.viewWidth / 2 ? this.orbX - this.menuWidth() - 12 : this.orbX + 66, 8, this.viewWidth - this.menuWidth() - 8); }
+  private menuX(): number { return clamp(this.orbDockedLeft ? this.orbX() + orbSize + 12 : this.orbX() - this.menuWidth() - 12, 8, this.viewWidth - this.menuWidth() - 8); }
   private showMouseBar(): boolean {
     return !this.gameActive && !this.nativeTouch && this.mouseVisible && this.state.hasFrame;
   }
@@ -264,6 +339,28 @@ export struct MobileRemoteView {
       y: clamp(this.keyboardY, 8, this.viewHeight - this.keyboardHeight - 8) };
   }
   private keyboardWidth(): number { return Math.max(1, Math.min(this.computerKeyboard ? 520 : 440, this.viewWidth - 16)); }
+  private warningWidth(): number { return Math.max(1, Math.min(500, this.viewWidth - 24)); }
+  private warningPosition(): TouchPoint {
+    const gap = 12, width = this.warningWidth(), x = (this.viewWidth - width) / 2;
+    const lowest = this.viewHeight - this.warningHeight - gap;
+    const videoBottom = this.videoTop + this.videoHeight * (1 + this.zoom) / 2;
+    let y = this.state.hasFrame ? Math.min(videoBottom + gap, lowest) : lowest;
+    const obstacles: WarningObstacle[] = [{ x: this.orbX(), y: this.orbY, width: orbSize, height: orbSize }];
+    if (this.keyboard) {
+      const kb = this.keyboardPosition();
+      obstacles.push({ x: kb.x, y: kb.y, width: this.keyboardWidth(), height: this.keyboardHeight });
+    }
+    if (this.mouseBarGlobal) {
+      obstacles.push({ x: this.mouseBarGlobal.x - this.viewGlobal.x, y: this.mouseBarGlobal.y - this.viewGlobal.y,
+        width: mouseBarWidth, height: mouseBarHeight });
+    }
+    for (const control of obstacles.sort((a: WarningObstacle, b: WarningObstacle) => b.y - a.y)) {
+      if (x < control.x + control.width && x + width > control.x &&
+        y < control.y + control.height && y + this.warningHeight > control.y)
+        y = control.y - this.warningHeight - gap;
+    }
+    return { x: x, y: Math.max(0, y) };
+  }
   private keyboardTitle(key: string): string {
     switch (key) {
       case 'copy': return tr("复制");
@@ -379,16 +476,21 @@ export struct MobileRemoteView {
               .width('100%').height(34).enabled(this.state.resolutionEnabled)
               .bindMenu(this.ResolutionMenu(this.state.resolutionModes, this.state.selectedDisplay, this.state.resolutionKey))
             if (this.state.resolutionFeedback) { Text(this.state.resolutionFeedback).fontSize(12).fontColor(MobileTheme.secondary).width('100%') }
-            Text(this.state.videoFeedback).fontSize(12).fontColor(MobileTheme.secondary).width('100%')
+            if (this.state.videoFailed) {
+              Button(this.state.videoFeedback, { type: ButtonType.Normal }).fontSize(12).fontColor(MobileTheme.blue)
+                .backgroundColor(Color.Transparent).onClick(() => this.controller?.retryVideo())
+            } else if (this.state.videoFeedback) {
+              Text(this.state.videoFeedback).fontSize(12).fontColor(MobileTheme.secondary).width('100%')
+            }
             Text(tr("画面质量")).fontSize(12).width('100%')
-            MobileSegment({ labels: [tr("低"), tr("中"), tr("高")], selection: this.state.videoQuality,
+            MobileSegment({ labels: [tr("低"), tr("中"), tr("高")], selection: this.state.showVideoSelection ? this.state.videoQuality : -1,
               available: this.state.videoSupported, changed: (i: number) => this.controller?.updateVideo(0, i) })
             Text(tr("画面采集帧率")).fontSize(12).width('100%')
             MobileSegment({ labels: this.state.highFrameRate ? ['30 fps', '60 fps', '120 fps', '144 fps'] : ['30 fps', '60 fps'],
-              selection: videoFrameRates.indexOf(this.state.videoRate),
+              selection: this.state.showVideoSelection ? videoFrameRates.indexOf(this.state.videoRate) : -1,
               available: this.state.videoSupported, changed: (i: number) => this.controller?.updateVideo(1, videoFrameRates[i]) })
             Text(tr("画面偏好")).fontSize(12).width('100%')
-            MobileSegment({ labels: [tr("帧率优先"), tr("画质优先"), tr("平衡")], selection: this.state.videoSelectedPreference,
+            MobileSegment({ labels: [tr("帧率优先"), tr("画质优先"), tr("平衡")], selection: this.state.showVideoSelection ? this.state.videoSelectedPreference : -1,
               available: this.state.videoSupported, changed: (i: number) => this.controller?.updateVideo(2, i) })
           } else {
             Row({ space: 4 }) {
@@ -504,29 +606,53 @@ export struct MobileRemoteView {
   MouseBar() {
     Column() {
       Stack() { Row() {}.width(28).height(3).borderRadius(2).backgroundColor(MobileTheme.secondary) }
+        .onAreaChange((_old: Area, area: Area) => {
+          this.mouseBarGlobal = { x: Number(area.globalPosition.x), y: Number(area.globalPosition.y) };
+        })
+        .onDisAppear(() => { this.mouseBarGlobal = undefined; })
         .width('100%').height(20).accessibilityText(tr('拖动虚拟鼠标'))
         .gesture(PanGesture().onActionStart(() => { this.handleOffset = { x: 0, y: 0 }; })
           .onActionUpdate((event: GestureEvent) => this.dragMouseBar(event)))
-      Row({ space: 2 }) {
+      Row() {
         ForEach([0, 1, 2], (button: number) => {
           Stack() {
             if (button === 1) {
               Stack() {
-                Column({ space: 4 }) {
-                  ForEach([0, 1, 2, 3, 4, 5, 6], (line: number) => { Row() {}.height(3).width(14).backgroundColor('#737378') })
-                }.translate({ y: this.wheelOffset - 8 })
-              }.width(18).height(30).clip(true)
-            } else { MobileIcon({ name: button === 0 ? 'mouse_left' : 'mouse_right', iconExtent: 22 }) }
-          }.width(44).height(44).borderRadius(7).clip(true)
-            .backgroundColor(button === 0 && this.leftHeld || button === 2 && this.rightHeld ? '#9BC7F7' : '#E9E9EE')
+                Stack() {
+                  ForEach([-1, 0, 1, 2, 3, 4, 5, 6], (line: number) => {
+                    Row() {}.width(12).height(1.5).backgroundColor(this.wheelHeld ? Color.White : '#B8303640')
+                      .position({ x: 0, y: line * 5 + this.wheelPhase })
+                  })
+                }.width(12).height(24).borderRadius(2).clip(true)
+              }.width(18).height(30).borderRadius(6).backgroundColor(this.wheelHeld ? MobileTheme.blue : '#EDF0F4')
+            } else {
+              Row() {}.width(42).height(40)
+                .borderRadius({ topLeft: button === 0 ? 14 : 6, bottomLeft: button === 0 ? 14 : 6,
+                  topRight: button === 2 ? 14 : 6, bottomRight: button === 2 ? 14 : 6 })
+                .backgroundColor((button === 0 ? this.leftHeld : this.rightHeld) ? MobileTheme.blue : '#EDF0F4')
+            }
+          }.width(44).height(44)
             .accessibilityText(button === 0 ? tr("鼠标左键，按住拖动") : button === 1 ? tr("滚轮，上下滑动") : tr("鼠标右键，按住拖动"))
             .onTouch((event: TouchEvent) => this.barTouch(event, button))
         })
-      }.height(48)
-    }.width(mouseBarWidth).height(mouseBarHeight).backgroundColor('#FFFFFF').borderRadius(10)
-      .border({ width: 0.5, color: MobileTheme.line }).shadow({ radius: 12, color: '#33000000', offsetY: 4 }).position({ x: this.mouseTip.x, y: this.mouseTip.y + mousePointerLift })
-    MobileIcon({ name: 'cursor', iconExtent: 24, color: '#000000', cursorStrokeWidth: 1 })
+      }.height(48).direction(Direction.Ltr)
+    }.width(mouseBarWidth).height(mouseBarHeight).backgroundColor(Color.White).borderRadius(18)
+      .border({ width: 0.5, color: '#D4DAE2' }).position(this.mouseBarPosition)
+    MobileIcon({ name: 'virtual_cursor', iconExtent: 24, color: '#000000' })
       .position({ x: this.mouseTip.x - 1, y: this.mouseTip.y - 1 }).hitTestBehavior(HitTestMode.None)
+  }
+  @Builder
+  PrivacyWarning() {
+    Row() {
+      MobileIcon({ name: 'eye', iconExtent: 20, color: '#FFC56D' })
+      Text(this.state.privacyWarning).fontSize(14).fontColor(Color.White).layoutWeight(1)
+        .padding({ left: 10, top: 9, bottom: 9 })
+      MobileIconButton({ icon: 'close', label: tr("知道了"), iconExtent: 48, iconSize: 16,
+        color: '#D4D6DA', buttonFill: '#00000000', action: () => this.controller?.dismissPrivacyWarning() })
+    }.width(this.warningWidth()).padding({ left: 14 }).backgroundColor('#F224262B').borderRadius(14)
+      .border({ width: 1, color: '#46494F' })
+      .onAreaChange((_old: Area, area: Area) => { this.warningHeight = Number(area.height); })
+      .position(this.warningPosition()).onClick(() => {})
   }
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -561,24 +687,35 @@ export struct MobileRemoteView {
         MobileIcon({ name: 'cursor', iconExtent: 24, color: '#000000' })
           .position({ x: this.cursorX - 1, y: this.cursorY - 1 }).hitTestBehavior(HitTestMode.None)
       }
+      if (this.state.ready && this.state.privacyWarning) { this.PrivacyWarning() }
       if (this.menu) { Column() {}.width('100%').height('100%').onClick(() => this.menu = '') }
       if (this.keyboard) { this.Keyboard() }
       if (this.showMouseBar()) { this.MouseBar() }
       if (this.menu) { this.Menu() }
       Stack() {
         Image($r('app.media.mobile_brand')).width(46).height(46).objectFit(ImageFit.Cover).borderRadius(23).draggable(false).hitTestBehavior(HitTestMode.None)
-      }.width(54).height(54).backgroundColor('#F5F5F7').borderRadius(27).shadow({ radius: 14, color: '#33000000', offsetY: 4 })
-        .position({ x: this.orbX, y: this.orbY }).accessibilityText(tr("远程控制菜单，拖动可移动")).accessibilityLevel('yes')
+      }.width(orbSize).height(orbSize).backgroundColor('#F5F5F7').borderRadius(orbSize / 2).shadow({ radius: 14, color: '#33000000', offsetY: 4 })
+        .position({ x: this.orbX(), y: this.orbY })
+        .translate({ x: this.orbIdle ? (this.orbDockedLeft ? -orbSize / 2 : orbSize / 2) : 0 })
+        .opacity(this.orbIdle ? 0.5 : 1)
+        .accessibilityText(tr("远程控制菜单，拖动可移动")).accessibilityLevel('yes')
+        .onHover((hovered: boolean) => { this.orbHovered = hovered; this.updateOrbIdleTimer(); })
         .onTouch((e: TouchEvent) => this.orbTouch(e))
       if (this.shortcutManager) {
         RemoteShortcutManager({ store: this.shortcutStore, platform: RemoteShortcuts.platform(this.state.platform),
           changed: () => this.refreshShortcuts(), close: () => { this.shortcutManager = false; this.refreshShortcuts(); } })
       }
     }.width('100%').height('100%').backgroundColor(Color.Black).clip(true)
+      .onVisibleAreaChange([0], (visible: boolean) => {
+        this.orbViewVisible = visible;
+        if (!visible) { this.orbHovered = false; this.finishOrbTouch(); }
+        else this.updateOrbIdleTimer();
+      })
       .onAreaChange((_old: Area, next: Area) => {
+        this.viewGlobal = { x: Number(next.globalPosition.x), y: Number(next.globalPosition.y) };
         this.release(); this.viewWidth = Number(next.width); this.viewHeight = Number(next.height); this.fit();
-        if (!this.orbPositioned && this.viewWidth > 100) { this.orbX = this.viewWidth - 66; this.orbY = 17; this.orbPositioned = true; }
-        this.orbX = clamp(this.orbX, 8, this.viewWidth - 62); this.orbY = clamp(this.orbY, 8, this.viewHeight - 62);
+        if (this.orbDragX !== undefined) this.orbDragX = clamp(this.orbDragX, 0, this.viewWidth - orbSize);
+        this.orbY = clamp(this.orbY, 8, this.viewHeight - orbSize - 8);
         this.keyboardX = clamp(this.keyboardX, 8, this.viewWidth - this.keyboardWidth() - 8);
       })
   }

@@ -170,6 +170,7 @@ final class LocalizationKeys {
         IDS.put("本应用使用 OpenFEC 提供前向纠错功能，遵循 CeCILL-C 1.0 许可。该许可规定了有限保证及责任限制，详情见许可全文。", R.string.text_7eea7966c0b746c5);
         IDS.put("本机 ID  ", R.string.text_c611b4e50b0dbc08);
         IDS.put("本机 ID  {0}", R.string.text_97d10220f08dd7fc);
+        IDS.put("本设备仅作为控制端使用，无访问密码", R.string.text_fc18a78418c04350);
         IDS.put("本版本源码与构建说明", R.string.text_91f15d505770d7a0);
         IDS.put("本版本源码信息暂不可用。", R.string.text_5b2c8ca2c5a87241);
         IDS.put("松开刷新", R.string.text_f0e274aa130e08a2);
@@ -204,6 +205,11 @@ final class LocalizationKeys {
         IDS.put("画面设置", R.string.text_33b458faaf967e15);
         IDS.put("画面质量", R.string.text_afb5acdf8f07fadb);
         IDS.put("画面采集帧率", R.string.text_12b41b7a3fbcf8ca);
+        IDS.put("{0}（推荐）", R.string.text_60373fbb424e2702);
+        IDS.put("光标贴边时画面行为", R.string.text_d26bd226c837db87);
+        IDS.put("自动平移", R.string.text_61d075175f34115b);
+        IDS.put("保持原位", R.string.text_6edf0161f35eb8b9);
+        IDS.put("两种模式都可以用双指拖动画面。", R.string.text_a560058e4729153f);
         IDS.put("相对位置", R.string.text_66062971234f422d);
         IDS.put("相对鼠标", R.string.text_c421dc051bea3f11);
         IDS.put("知道了", R.string.text_de32e20193ad1042);
@@ -291,6 +297,8 @@ final class LocalizationKeys {
         IDS.put("隐私与授权", R.string.text_26c6e011e343708c);
         IDS.put("隐私屏", R.string.text_6cad42fd3da85585);
         IDS.put("隐私屏已关闭", R.string.text_e157fafb76aad954);
+        IDS.put("当前屏幕未受保护，被控电脑前的人可能看到你的操作。", R.string.text_11a35e83a67480ee);
+        IDS.put("暂时无法确认隐私保护，被控电脑前的人可能看到你的操作。", R.string.text_934c8d0236b295ed);
         IDS.put("隐私屏已开启", R.string.text_bbef0eac0c04f214);
         IDS.put("隐私屏已被解锁", R.string.text_0c7535f7c5e43b6f);
         IDS.put("隐私屏异常", R.string.text_b62ac3dfb606c00b);

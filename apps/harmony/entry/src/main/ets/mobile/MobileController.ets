@@ -66,6 +66,12 @@ export class MobileState {
   previews: boolean = false;
   videoPreference: number = 1;
   autoLandscape: boolean = false;
+  fixedPicture: boolean = false;
+  recommendedQuality: number = 1;
+  defaultQuality: number = 1;
+  defaultRate: number = 30;
+  showVideoSelection: boolean = false;
+  videoFailed: boolean = false;
   version: string = '0.1.0';
   update: string = '';
   updateStatus: string = '';
@@ -99,6 +105,7 @@ export class MobileState {
   privacyStatus: string = '';
   privacyButtonTitle: string = tr("隐私屏");
   privacyFeedback: string = '';
+  privacyWarning: string = '';
   privacyEnabled: boolean = false;
   privacyActive: boolean = false;
   privacyCanToggle: boolean = false;
@@ -124,6 +131,7 @@ export class MobileController {
   private resolutionScope: string = '';
   private resolutionStore: RemoteResolutionStore;
   private privacyScreen: RemotePrivacyScreen = new RemotePrivacyScreen();
+  private lastPrivacyWarning: string = '';
   network: NetworkStatistics = new NetworkStatistics();
   presence: RecentPresence;
   inbox: AnnouncementInbox;
@@ -167,6 +175,7 @@ export class MobileController {
     this.state.port = this.store.text('port', '9099'); this.state.remote = this.store.text('lastRemote');
     this.state.relative = this.store.flag('relative', true); this.state.videoPreference = this.store.number('videoPreference', 1);
     this.state.autoLandscape = this.store.flag('autoLandscape', false);
+    this.state.fixedPicture = this.store.flag('fixedPicture', false);
     this.state.previews = this.store.flag('previews');
     try { this.state.version = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT).versionName; } catch {}
     try {
@@ -255,7 +264,10 @@ export class MobileController {
     if (changed) { this.state.recentFilter = undefined; this.end(''); this.stopSignal(); this.inbox.reset(); this.history(); this.ensureSignal(); }
     this.navigate('settings');
   }
-  navigate(page: string): void { this.uiEpoch++; this.state.page = page; this.state.modal = ''; }
+  navigate(page: string): void {
+    if (page === 'settings') this.loadVideoDefaults();
+    this.uiEpoch++; this.state.page = page; this.state.modal = '';
+  }
   async pairingInfo(copy: boolean): Promise<void> {
     try {
       const seed = await this.store.trustKey();
@@ -344,9 +356,8 @@ export class MobileController {
     this.state.selectedDisplay = 0; this.state.viewportReset++; this.remoteVersion = ''; this.receivedHostInfo = false;
     this.serviceAvailable = this.checkedRemote = this.sendingFile = false;
     this.previewEligible = this.state.previews; this.historySaved = false; this.previewSaved = this.previewPending = false; this.previewAttempts = 0;
-    this.network = new NetworkStatistics(); let edge = 1920;
-    try { const screen = display.getDefaultDisplaySync(); edge = Math.max(screen.width, screen.height); } catch {}
-    this.video = new VideoSettings(this.state.videoPreference, edge); this.syncVideo();
+    this.network = new NetworkStatistics();
+    this.video = this.loadVideoDefaults(); this.syncVideo();
     this.resetResolutions();
     this.privacyScreen = new RemotePrivacyScreen(); this.syncPrivacy();
     this.store.put('lastRemote', this.state.remote); this.state.password = '';
@@ -401,10 +412,30 @@ export class MobileController {
     this.release(); this.state.selectedDisplay = index; this.state.viewportReset++; this.state.hasFrame = false; this.network.reset();
     this.send({ op: 'display', index: index }); this.state.modal = ''; this.syncResolutions();
   }
+  private loadVideoDefaults(): VideoSettings {
+    let edge = 1920;
+    try { const screen = display.getDefaultDisplaySync(); edge = Math.max(screen.width, screen.height); } catch {}
+    const settings = new VideoSettings(this.state.videoPreference, edge,
+      this.store.number('defaultVideoQuality', -1), this.store.number('defaultVideoRate', 30));
+    this.state.recommendedQuality = settings.recommended;
+    this.state.defaultQuality = settings.selection.quality;
+    this.state.defaultRate = settings.selection.frameRate;
+    return settings;
+  }
+  setDefaultQuality(value: number): void { this.store.put('defaultVideoQuality', value); this.state.defaultQuality = value; }
+  setDefaultRate(value: number): void { this.store.put('defaultVideoRate', value); this.state.defaultRate = value; }
+  setFixedPicture(value: boolean): void { this.store.put('fixedPicture', value); this.state.fixedPicture = value; }
   updateVideo(field: number, value: number): void {
     const old = this.video.selection;
     const next: VideoValues = { quality: field === 0 ? value : old.quality, frameRate: field === 1 ? value : old.frameRate, preference: field === 2 ? value : old.preference };
-    const id = this.video.begin(next); if (id < 0) return;
+    this.sendVideo(next, field === 0 ? VideoSettings.SAVE_QUALITY : field === 1 ? VideoSettings.SAVE_RATE : 0);
+  }
+  retryVideo(): void {
+    if (this.video.failed) this.sendVideo(this.video.lastRequested, this.video.lastSaveFields);
+  }
+  private sendVideo(next: VideoValues, fields: number): void {
+    if (!this.state.ready || !this.state.consent) return;
+    const id = this.video.begin(next, fields); if (id < 0) return;
     this.send({ op: 'videoSettings', quality: next.quality, frameRate: next.frameRate, preference: next.preference, request: id });
     if (this.settingsTimeout >= 0) clearTimeout(this.settingsTimeout);
     this.settingsTimeout = setTimeout(() => { this.video.expire(id); this.syncVideo(); }, 5000); this.syncVideo();
@@ -514,6 +545,7 @@ export class MobileController {
       this.state.documentTitle = title; this.state.documentBack = back; this.state.page = 'document'; this.state.modal = '';
     } catch { this.toast(tr("无法读取文档")); }
   }
+  dismissPrivacyWarning(): void { this.state.privacyWarning = ''; }
   dismissPrivacyUnlock(): void {
     this.privacyScreen.unlockNotice = false;
     if (this.state.modal === 'privacyUnlock') this.state.modal = '';
@@ -530,6 +562,11 @@ export class MobileController {
   }
   private syncPrivacy(): void {
     const now = this.now(); this.privacyScreen.tick(now);
+    const warning = this.privacyScreen.sessionWarning(now);
+    if (warning !== this.lastPrivacyWarning) {
+      this.lastPrivacyWarning = warning;
+      this.state.privacyWarning = warning;
+    }
     this.state.privacyStatus = this.privacyScreen.status(now); this.state.privacyFeedback = this.privacyScreen.feedback(now);
     this.state.privacyButtonTitle = this.privacyScreen.buttonTitle(now);
     this.state.privacyVisible = this.privacyScreen.desktopAvailable;
@@ -548,6 +585,8 @@ export class MobileController {
     this.state.videoSelectedPreference = this.video.selection.preference; this.state.videoSupported = this.video.supported;
     this.state.highFrameRate = this.video.highFrameRate;
     this.state.videoFeedback = this.video.feedback();
+    this.state.showVideoSelection = this.video.pending || this.video.appliedRequestId >= 0;
+    this.state.videoFailed = this.video.failed;
   }
   private poll(): void {
     try { const events = JSON.parse(bridge.mobilePoll()) as NativeEvent[]; events.forEach((event: NativeEvent) => this.event(event)); }
@@ -652,7 +691,7 @@ export class MobileController {
     }).catch(() => this.toast(tr("密码保存失败，本次连接仍可使用")));
     this.platform.connected(this.state.autoLandscape);
     this.syncResolutions();
-    if (this.video.supported && this.video.requestId === 0) this.updateVideo(0, this.video.selection.quality);
+    if (this.video.supported && this.video.requestId === 0) this.sendVideo(this.video.selection, 0);
     if (this.receivedHostInfo) this.checkRemote(this.remoteVersion);
   }
   private data(message: ControlData): void {
@@ -665,7 +704,9 @@ export class MobileController {
     }
     if (message.type === 12 && message.video_settings) {
       const v = message.video_settings;
-      this.video.receive({ quality: v.quality, frameRate: v.frame_rate, preference: v.preference }, v.request_id, v.accepted === true);
+      const fields = this.video.receive({ quality: v.quality, frameRate: v.frame_rate, preference: v.preference }, v.request_id, v.accepted === true);
+      if ((fields & VideoSettings.SAVE_QUALITY) !== 0) this.setDefaultQuality(v.quality);
+      if ((fields & VideoSettings.SAVE_RATE) !== 0 && v.frame_rate <= 60) this.setDefaultRate(v.frame_rate);
       if (!this.video.pending && this.settingsTimeout >= 0) clearTimeout(this.settingsTimeout); this.syncVideo(); return;
     }
     if (message.type === 16 && message.display_resolution && message.display_resolutions) {
@@ -683,7 +724,7 @@ export class MobileController {
       this.resolutions.host(info.display_resolutions === undefined ? [] : info.display_resolutions); this.syncResolutions();
       this.store.metadata(this.scope(), this.connectingId, info.host_name, info.platform);
       const supported = this.video.supported; this.video.support(info.supports_video_settings === true, info.supports_high_frame_rate === true); this.syncVideo();
-      if (this.state.ready && this.video.supported && !supported) this.updateVideo(0, this.video.selection.quality);
+      if (this.state.ready && this.video.supported && !supported) this.sendVideo(this.video.selection, 0);
       this.receivedHostInfo = true; this.remoteVersion = info.app_version; this.checkRemote(info.app_version);
     }
   }

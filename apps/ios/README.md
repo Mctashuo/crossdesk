@@ -4,6 +4,8 @@
 
 The native iPhone and iPad app controls remote computers. Install from the App Store or build and sign a copy with the steps below.
 
+On the home screen, enter the computer’s nine-digit device ID and connection password. For a reachable LAN host, paste the address shown in its direct IP mode and use its separate direct IP password. Allow Local Network access when prompted. During a session, choose **Native touch** in the floating menu to send finger gestures to a host that supports touch input. See [direct IP connections](../../docs/USER_GUIDE_EN.md#lan-direct) and [mobile input modes](../../docs/USER_GUIDE_EN.md#mobile-input).
+
 This target is a native MiniRTC controller. It uses the same WebSocket
 signaling, libnice ICE, SRTP/RTP and data-stream protocol as the desktop app.
 There is no `WKWebView` or browser runtime.
@@ -33,6 +35,10 @@ the local cover, blocks local keyboard/mouse input when enabled like the desktop
 controller, and advertises support
 for the host’s automatic privacy-on-connect setting. Status older than five
 seconds is shown as stale; commands require confirmation within fifteen seconds.
+A dismissible banner near the bottom of the remote picture warns when protection
+cannot be confirmed or the host reports its cover is off after a failure. The
+menu retains the host’s failure reason after cleanup. Tapping the banner’s
+close button hides that warning until the protection status changes.
 PiP/background transitions preserve the session state; disconnecting clears it.
 
 ## Background connection and Picture in Picture
@@ -423,8 +429,8 @@ VideoToolbox exclusively; OpenH264 is excluded from the iOS dependencies and
 native archive. The hardware/software processing setting has been removed,
 and preferences saved by older versions are no longer read. H.264 codec
 initialization failure is reported without a software fallback.
-AV1 encoding uses SVT-AV1 and AV1 decoding uses dav1d; VideoToolbox AV1 hardware
-decoding is currently unsupported. Desktop builds retain OpenH264.
+Controllers advertise H.265 Main (8-bit 4:2:0) when VideoToolbox reports hardware HEVC decoding support.
+AV1 encoding uses SVT-AV1. On supported devices, AV1 decoding uses VideoToolbox with native NV12 output. Other devices and the simulator use dav1d. Desktop builds retain OpenH264.
 
 The native build script checks the merged archive for OpenH264 entry points
 and rejects a build if they are present, including in cached archives.
@@ -509,8 +515,7 @@ See [LGPLv3 section 4](https://www.gnu.org/licenses/lgpl-3.0.html) and
 
 The unused libaom backends are excluded by default. To include them for development,
 set the `MINIRTC_ENABLE_AOM` environment variable (or Xcode user-defined build setting)
-to `true`. This includes libaom in the merged native archive without changing the
-AV1 factories' choice of SVT-AV1 and dav1d.
+to `true`. This includes libaom in the merged native archive without changing AV1 backend selection.
 
 ## Privacy choices
 
