@@ -625,7 +625,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
       {
         std::unique_lock lock(runtime->connection_status_mutex_);
         runtime->connection_host_names_[remote_id] = host_name;
-        snapshot = runtime->incoming_sessions_.Snapshot(runtime->connection_host_names_);
+        runtime->incoming_sessions_.ReportHostName(remote_id, host_name);
+        snapshot = runtime->incoming_sessions_.Snapshot();
         if (handler->incoming_history_) {
           auto& history = runtime->controller_history_[remote_id];
           auto& record = history.record;

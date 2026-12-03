@@ -566,8 +566,8 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
       }
       runtime->connection_status_[remote_id] = status;
       runtime->incoming_sessions_.SetConnected(remote_id,
-          status == MiniRtcConnectionStatus::MiniRtcConnectionConnected, runtime->connection_host_names_);
-      snapshot = runtime->incoming_sessions_.Snapshot(runtime->connection_host_names_);
+          status == MiniRtcConnectionStatus::MiniRtcConnectionConnected);
+      snapshot = runtime->incoming_sessions_.Snapshot();
       runtime->incoming_controllers_changed_ = true;
       if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
         runtime->remote_input_.Connect(remote_id);

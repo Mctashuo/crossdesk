@@ -226,8 +226,8 @@ void GuiRuntime::HandleServerControllerDisconnected(
     remote_input_.Disconnect(remote_id);
     devices_.OnControllerConnectionsChanged();
     connection_host_names_.erase(remote_id);
-    incoming_sessions_.SetConnected(remote_id, false, connection_host_names_);
-    snapshot = incoming_sessions_.Snapshot(connection_host_names_);
+    incoming_sessions_.Disconnected(remote_id);
+    snapshot = incoming_sessions_.Snapshot();
     controller_history_.erase(remote_id);
     codec_status_controllers_.erase(remote_id);
     privacy_sessions_.Disconnected(remote_id);
