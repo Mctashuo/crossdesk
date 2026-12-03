@@ -64,9 +64,12 @@ GuiRuntime::GuiRuntime()
 #endif
             return devices_.ReleaseRemoteMouseButtons(id, mask)
                        ? InputOutcome::applied : InputOutcome::failed;
-          }) {}
+          }) {
+  incoming_session_publisher_.Start([](const std::string& message) { LOG_WARN("{}", message); });
+}
 
 GuiRuntime::~GuiRuntime() {
+  incoming_session_publisher_.Stop();
   {
     std::lock_guard lock(automation_mutex_);
     automation_closing_ = true;

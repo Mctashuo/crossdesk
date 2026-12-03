@@ -224,6 +224,15 @@ function setup_targets()
         end
 
     if is_os("macosx") then
+        target("incoming_session_publisher_test")
+            set_kind("binary")
+            set_default(false)
+            add_deps("private_file")
+            add_packages("nlohmann_json")
+            add_includedirs("apps/desktop/src/gui")
+            add_files("apps/desktop/tests/incoming_session_publisher_test.cpp",
+                "apps/desktop/src/gui/runtime/incoming_session_publisher.cpp")
+
         target("controller_microphone_test")
             set_kind("binary")
             set_default(false)

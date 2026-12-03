@@ -27,6 +27,7 @@
 #include "config_center.h"
 #include "path_manager.h"
 #include "runtime/device_presence_cache.h"
+#include "runtime/incoming_session_publisher.h"
 #include "runtime/preview_subscriptions.h"
 #include "runtime/remote_session.h"
 #include "runtime/session_lifecycle.h"
@@ -212,6 +213,8 @@ struct ConnectionState {
   mutable std::shared_mutex connection_status_mutex_;
   std::unordered_map<std::string, MiniRtcConnectionStatus> connection_status_;
   std::unordered_map<std::string, std::string> connection_host_names_;
+  IncomingSessionState incoming_sessions_;
+  IncomingSessionPublisher incoming_session_publisher_;
   struct IncomingHistory {
     std::shared_ptr<Thumbnail> store;
     Thumbnail::RecentConnection record;

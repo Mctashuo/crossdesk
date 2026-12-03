@@ -621,9 +621,11 @@ void PeerEventHandler::OnReceiveDataBuffer(
       // server mode
       std::string host_name(remote_action.i.host_name,
                             remote_action.i.host_name_size);
+      IncomingSessionSnapshot snapshot;
       {
         std::unique_lock lock(runtime->connection_status_mutex_);
         runtime->connection_host_names_[remote_id] = host_name;
+        snapshot = runtime->incoming_sessions_.Snapshot(runtime->connection_host_names_);
         if (handler->incoming_history_) {
           auto& history = runtime->controller_history_[remote_id];
           auto& record = history.record;
@@ -641,6 +643,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
             runtime->codec_status_controllers_.erase(remote_id);
         }
       }
+      runtime->incoming_session_publisher_.Submit(std::move(snapshot));
       LOG_DEBUG("Remote hostname: [{}]", host_name);
       if (source_id == runtime->control_data_label_) {
         runtime->ReceiveDisplayResolutionStartup(remote_id, handler,

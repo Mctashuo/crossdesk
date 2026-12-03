@@ -211,6 +211,7 @@ void GuiRuntime::HandleServerControllerDisconnected(
   bool has_connected_controller = false;
   std::string remaining_controller_id;
   MicrophoneUpdate microphone_update;
+  IncomingSessionSnapshot snapshot;
   {
     std::unique_lock lock(connection_status_mutex_);
     connection_status_.erase(remote_id);
@@ -225,6 +226,8 @@ void GuiRuntime::HandleServerControllerDisconnected(
     remote_input_.Disconnect(remote_id);
     devices_.OnControllerConnectionsChanged();
     connection_host_names_.erase(remote_id);
+    incoming_sessions_.SetConnected(remote_id, false, connection_host_names_);
+    snapshot = incoming_sessions_.Snapshot(connection_host_names_);
     controller_history_.erase(remote_id);
     codec_status_controllers_.erase(remote_id);
     privacy_sessions_.Disconnected(remote_id);
@@ -248,6 +251,7 @@ void GuiRuntime::HandleServerControllerDisconnected(
       if (managed_host_frontend_) privacy_.CaptureChanged(false);
     }
   }
+  incoming_session_publisher_.Submit(std::move(snapshot));
   DeliverMicrophoneUpdate(microphone_update);
   clipboard_.ForgetWeb(remote_id);
   if (has_connected_controller) {

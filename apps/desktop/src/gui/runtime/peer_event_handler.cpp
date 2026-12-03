@@ -548,6 +548,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
       runtime->HandleServerControllerDisconnected(remote_id, "connection_closed");
       return;
     }
+    IncomingSessionSnapshot snapshot;
     {
       std::unique_lock lock(runtime->connection_status_mutex_);
       if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
@@ -564,6 +565,9 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
         runtime->ApplyPrivacyAdmission(automatic_enable);
       }
       runtime->connection_status_[remote_id] = status;
+      runtime->incoming_sessions_.SetConnected(remote_id,
+          status == MiniRtcConnectionStatus::MiniRtcConnectionConnected, runtime->connection_host_names_);
+      snapshot = runtime->incoming_sessions_.Snapshot(runtime->connection_host_names_);
       runtime->incoming_controllers_changed_ = true;
       if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected)
         runtime->remote_input_.Connect(remote_id);
@@ -575,6 +579,7 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
 #endif
       runtime->devices_.OnControllerConnectionsChanged();
     }
+    runtime->incoming_session_publisher_.Submit(std::move(snapshot));
 
     if (status == MiniRtcConnectionStatus::MiniRtcConnectionConnected) {
 #if _WIN32
