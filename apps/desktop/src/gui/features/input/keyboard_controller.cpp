@@ -137,21 +137,6 @@ void KeyboardController::RecoverCapturedState(const PressedKeys& pressed) {
   SendHeartbeat(true);
 }
 
-void KeyboardController::ReleaseKeysReleasedLocally(
-    const std::function<bool(int)>& released) {
-  std::vector<KeyboardKey> stale;
-  {
-    std::lock_guard lock(pressed_keys_mutex_);
-    for (const auto& [code, key] : pressed_keys_)
-      if (released(code)) stale.push_back(key);
-  }
-  for (const auto& key : stale) {
-    LOG_WARN("Releasing remote key no longer held locally, key_code=0x{:X}",
-             key.key_code);
-    SendKeyCommand(key.key_code, false, key.scan_code, key.extended);
-  }
-}
-
 void KeyboardController::SendHeartbeat(bool force) {
   const uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
   if (!force && now - last_heartbeat_tick_ < kHeartbeatIntervalMs) {

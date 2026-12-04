@@ -126,22 +126,11 @@ void PlatformKeyboardCapturer::ForwardModifierEdges(CGEventFlags flags,
 void PlatformKeyboardCapturer::ResumeAfterTapDisabled() {
   if (!event_tap_) return;
   CGEventTapEnable(event_tap_, true);
+  // This runs inside the tap callback, so the resynchronized edges stay in
+  // order with the key events around the gap. Only the HID state includes
+  // modifiers this tap consumed; the combined session state never sees them.
   ForwardModifierEdges(CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState),
                        kMacModifierKeyUnknown);
-}
-
-bool PlatformKeyboardCapturer::IsModifierReleasedLocally(int vk_code) const {
-  CGEventFlags family = 0;
-  switch (vk_code) {
-    case 0x10: case 0xA0: case 0xA1: family = kCGEventFlagMaskShift; break;
-    case 0x11: case 0xA2: case 0xA3: family = kCGEventFlagMaskControl; break;
-    case 0x12: case 0xA4: case 0xA5: family = kCGEventFlagMaskAlternate; break;
-    case 0x5B: case 0x5C: family = kCGEventFlagMaskCommand; break;
-    default: return false;
-  }
-  // Only the HID state includes keys this tap consumed; the combined session
-  // state never sees them and would report every forwarded modifier as up.
-  return (CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) & family) == 0;
 }
 
 CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,

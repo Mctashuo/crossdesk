@@ -27,7 +27,6 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   bool IsHookActive() const override {
     return event_tap_ && CGEventTapIsEnabled(event_tap_);
   }
-  bool IsModifierReleasedLocally(int vk_code) const override;
   bool SupportsTextInput() const override { return true; }
   int SendTextCommand(const std::string& text) override;
   int SendKeyboardCommand(int key_code, bool is_down,

@@ -63,10 +63,6 @@ class KeyboardCapturer : public DeviceController {
   // Permission-denied backends can wait for an OS grant notification rather
   // than repeatedly releasing held fallback keys to retry an impossible hook.
   virtual bool ShouldRetryHook() const { return true; }
-  // Backends that can read the local modifier state report a forwarded
-  // modifier that is no longer held, so a release the capture missed cannot
-  // keep the key pressed on the remote host.
-  virtual bool IsModifierReleasedLocally(int) const { return false; }
   virtual bool SupportsTextInput() const { return false; }
   virtual int SendTextCommand(const std::string&) { return -1; }
   virtual int SendKeyboardCommand(int key_code, bool is_down,

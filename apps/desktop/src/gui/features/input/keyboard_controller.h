@@ -2,7 +2,6 @@
 #define CROSSDESK_GUI_KEYBOARD_CONTROLLER_H_
 
 #include <cstdint>
-#include <functional>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -31,8 +30,6 @@ public:
   void ReleaseInferredWindowShift();
   void ForceReleasePressedKeys();
   void RecoverCapturedState(const PressedKeys& pressed);
-  // Sends a release for every forwarded key the predicate reports released.
-  void ReleaseKeysReleasedLocally(const std::function<bool(int)>& released);
   void SendHeartbeat(bool force);
   InputOutcome ApplyRemoteEvent(const std::string &remote_id,
                         const RemoteAction &remote_action);
