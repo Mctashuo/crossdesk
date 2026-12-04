@@ -85,8 +85,7 @@ void PlatformMouseController::PostScrolls(const std::vector<PointScroll>& scroll
   for (const auto& scroll : scrolls) {
     const auto event = CreatePointScrollEvent(scroll);
     if (!event) continue;
-    CGEventSetIntegerValueField(event, kCGEventSourceUserData, kCrossDeskInjectedEvent);
-    CGEventPost(kCGHIDEventTap, event);
+    PostInjectedPointerEvent(event);
     CFRelease(event);
   }
 }
@@ -163,8 +162,7 @@ unsigned PlatformMouseController::ReleasePressedButtons(unsigned mask) {
     if (!(pressed & bit)) continue;
     const auto event = CGEventCreateMouseEvent(nullptr, types[i], point, buttons[i]);
     if (!event) continue;
-    CGEventSetIntegerValueField(event, kCGEventSourceUserData, kCrossDeskInjectedEvent);
-    CGEventPost(kCGHIDEventTap, event);
+    PostInjectedPointerEvent(event);
     CFRelease(event);
     pressed_buttons_ &= ~bit;
     if (i == 0) { left_dragging_ = false; left_click_tracker_ = {}; }
@@ -327,9 +325,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       CGEventSetIntegerValueField(mouse_event, kCGMouseEventDeltaX, dx);
       CGEventSetIntegerValueField(mouse_event, kCGMouseEventDeltaY, dy);
     }
-    CGEventSetIntegerValueField(mouse_event, kCGEventSourceUserData,
-                                kCrossDeskInjectedEvent);
-    CGEventPost(kCGHIDEventTap, mouse_event);
+    PostInjectedPointerEvent(mouse_event);
     CFRelease(mouse_event);
     const int flag = static_cast<int>(remote_action.m.flag);
     if (flag >= 1 && flag <= 6) {

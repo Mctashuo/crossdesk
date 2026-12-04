@@ -925,6 +925,15 @@ void SessionDeviceManager::DrainCapturedKeyboardInput() {
     owner_.keyboard_.SendKeyCommand(input.key_code, input.is_down,
                                     input.scan_code, input.extended);
   }
+  // The queue is drained, so a modifier still tracked as pressed but up
+  // locally lost its release, e.g. while the system had disabled the tap.
+  // This runs before every forwarded click and each heartbeat.
+  if (keyboard_capturer_ && owner_.keyboard_capturer_is_started_ &&
+      !owner_.keyboard_capturer_uses_window_events_) {
+    owner_.keyboard_.ReleaseKeysReleasedLocally([this](int key_code) {
+      return keyboard_capturer_->IsModifierReleasedLocally(key_code);
+    });
+  }
 }
 
 bool SessionDeviceManager::SupportsTextInput() const {

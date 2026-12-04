@@ -42,6 +42,10 @@ int main() {
   tap_enabled = false;
   ok &= Expect(!capture.IsHookActive(),
                "A tap disabled by the operating system is inactive");
+  crossdesk::eventCallback(nullptr, kCGEventTapDisabledByTimeout, nullptr,
+                           &capturer);
+  ok &= Expect(capture.IsHookActive(), "A tap disabled by timeout resumes");
+  tap_enabled = false;
 
   capture.Unhook();
   ok &= Expect(!capture.IsHookActive(), "A removed tap is inactive");
