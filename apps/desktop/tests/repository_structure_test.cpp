@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -139,9 +140,10 @@ bool CheckWireLayout(const std::filesystem::path& repo_root) {
 bool CheckMacPointerPostsSetFlags(const std::filesystem::path& repo_root) {
   bool ok = true;
   const auto mouse_root = repo_root / "apps/desktop/src/platform/macos/input/mouse";
+  static const std::regex kDirectPost(R"(\bCGEventPost\s*\()");
   for (const auto& entry : std::filesystem::recursive_directory_iterator(mouse_root)) {
     if (!entry.is_regular_file() || !IsCheckedWireFile(entry.path())) continue;
-    if (ReadFile(entry.path()).find("CGEventPost(") == std::string::npos) continue;
+    if (!std::regex_search(ReadFile(entry.path()), kDirectPost)) continue;
     std::cerr << entry.path().lexically_relative(repo_root).string()
               << " posts a pointer event directly; use PostInjectedPointerEvent\n";
     ok = false;
