@@ -3,6 +3,8 @@ set -euo pipefail
 repo="$(cd "${0%/*}/../../.." && pwd -P)"
 tmp="$(mktemp -d "${repo}/.microphone-test.XXXXXXXX")"
 trap 'find -P "${tmp}" -depth -delete' EXIT
+# macOS bash 3.2 does not apply errexit to a failing [[ ]] command.
+assert_failed() { echo "assertion failed at line ${1}" >&2; exit 1; }
 export CROSSDESK_MIC_TEST_ROOT="${tmp}/system"
 app="${tmp}/Someone's \"CrossDesk\".app"
 resources="${app}/Contents/Resources"
@@ -36,7 +38,7 @@ reject() {
 }
 restarts() { grep -xc 'test: killall coreaudiod' "${tmp}/actions" || true; }
 
-[[ "$("${script}" status)" == missing ]]
+[[ "$("${script}" status)" == missing ]] || assert_failed "${LINENO}"
 for cmd in install uninstall; do
     args=("${cmd}")
     if [[ ${cmd} == install ]]; then args+=("${app}"); fi
@@ -44,24 +46,28 @@ for cmd in install uninstall; do
     if (( EUID != 0 )); then reject 'root required' "${script}" "${args[@]}"; fi
 done
 as_uid 0 install "${app}" >"${tmp}/actions"
-[[ "$("${script}" status)" == 'installed 1' && "$(restarts)" == 1 ]]
-[[ "$(stat -f %Lp "${socket_dir}")" == 755 ]]
+[[ "$("${script}" status)" == 'installed 1' && "$(restarts)" == 1 ]] || assert_failed "${LINENO}"
+[[ "$(stat -f %Lp "${socket_dir}")" == 755 ]] || assert_failed "${LINENO}"
 grep -Fq 'chown -h _coreaudiod' "${tmp}/actions"
 grep -Fq 'chown -R root:wheel' "${tmp}/actions"
 inode="$(stat -f %i "${installed}")"
 touch "${installed}/only-in-version-one"
 as_uid 0 install "${app}" >"${tmp}/actions"
-[[ "$(stat -f %i "${installed}")" == "${inode}" && "$(restarts)" == 0 ]]
+[[ "$(stat -f %i "${installed}")" == "${inode}" && "$(restarts)" == 0 ]] || assert_failed "${LINENO}"
 
 /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 2' "${src}/Contents/Info.plist"
 chmod 0666 "${src}/Contents/Info.plist"
+# A build tree created under a private umask must still install readable.
+chmod 0700 "${src}" "${src}/Contents"
 ln -s "${tmp}/absent" "${src}/unexpected"
 reject 'symlink:' as_uid 0 install "${app}"
 unlink "${src}/unexpected"
-[[ "$("${script}" status)" == 'installed 1' ]]
+[[ "$("${script}" status)" == 'installed 1' ]] || assert_failed "${LINENO}"
 as_uid 0 install "${app}" >"${tmp}/actions"
-[[ "$("${script}" status)" == 'installed 2' && "$(restarts)" == 1 ]]
-[[ ! -e "${installed}/only-in-version-one" && "$(stat -f %Lp "${installed}/Contents/Info.plist")" == 644 ]]
+[[ "$("${script}" status)" == 'installed 2' && "$(restarts)" == 1 ]] || assert_failed "${LINENO}"
+[[ ! -e "${installed}/only-in-version-one" && "$(stat -f %Lp "${installed}/Contents/Info.plist")" == 644 ]] || assert_failed "${LINENO}"
+[[ "$(stat -f %Lp "${installed}")" == 755 && "$(stat -f %Lp "${installed}/Contents")" == 755 ]] || assert_failed "${LINENO}"
+chmod 0755 "${src}" "${src}/Contents"
 mv "${socket_dir}" "${socket_dir}.real"
 ln -s "${socket_dir}.real" "${socket_dir}"
 reject 'symlink:' as_uid 0 uninstall
@@ -75,7 +81,7 @@ reject 'symlink:' as_uid 0 uninstall
 unlink "${hal}"
 mv "${hal}.real" "${hal}"
 as_uid 0 uninstall >"${tmp}/actions"
-[[ "$("${script}" status)" == missing && ! -e ${socket_dir} && "$(restarts)" == 1 ]]
+[[ "$("${script}" status)" == missing && ! -e ${socket_dir} && "$(restarts)" == 1 ]] || assert_failed "${LINENO}"
 # Run the same bash command as the authorization dialog, with a private
 # staging parent/owner for this unprivileged process and a sealed probe app.
 cat > "${tmp}/command.mm" <<'CPP'
@@ -132,7 +138,7 @@ run_staged() {
     /bin/sh -c "$("${tmp}/command" "${1}" "${signed_app}" "${2}" "${CROSSDESK_MIC_TEST_ROOT}")"
 }
 staging_empty() {
-    [[ -z "$(find "${CROSSDESK_MIC_TEST_ROOT}" -name 'crossdesk-mic.*' -print -quit)" ]]
+    [[ -z "$(find "${CROSSDESK_MIC_TEST_ROOT}" -name 'crossdesk-mic.*' -print -quit)" ]] || assert_failed "${LINENO}"
 }
 for operation in install uninstall; do
     output="$(run_staged "${operation}" "${requirement}")"
@@ -162,7 +168,7 @@ exit 42
 STUB
 chmod +x "${scripts}/autostart_postinstall.sh" "${scripts}/microphone_component.sh"
 output="$(cd "${scripts}" && ./postinstall pkg '/Applications' / 2>"${tmp}/error")"
-[[ ${output} == $'autostart\ninstall\n/Applications/CrossDesk.app' ]]
+[[ ${output} == $'autostart\ninstall\n/Applications/CrossDesk.app' ]] || assert_failed "${LINENO}"
 grep -Fq 'exit 42' "${tmp}/error"
-[[ -z "$(cd "${scripts}" && ./postinstall pkg '/Applications' /Volumes/Other)" ]]
+[[ -z "$(cd "${scripts}" && ./postinstall pkg '/Applications' /Volumes/Other)" ]] || assert_failed "${LINENO}"
 echo 'microphone_component_test passed'

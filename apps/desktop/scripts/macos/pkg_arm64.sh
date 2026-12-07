@@ -82,6 +82,9 @@ ditto "$(dirname "${EXECUTABLE_PATH}")/CrossDeskMicrophone.driver" "${RESOURCES_
 install -m 0755 "${SCRIPT_DIR}/microphone_component.sh" "${RESOURCES_DIR}/microphone_component.sh"
 chmod +x "${MACOS_DIR}/crossdesk_updater"
 chmod +x "${MACOS_DIR}/${APP_NAME_UPPER}"
+# Build outputs may carry a private umask; installed code must be readable by
+# every user (coreaudiod loads the driver as _coreaudiod).
+chmod -R u+rwX,go+rX,go-w "${APP_BUNDLE}"
 
 if [ -f "${ICON_PATH}" ]; then
     cp "${ICON_PATH}" "${RESOURCES_DIR}/crossedesk.icns"

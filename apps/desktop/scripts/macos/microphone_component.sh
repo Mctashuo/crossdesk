@@ -157,7 +157,8 @@ candidate="${staging}/CrossDeskMicrophone.driver"
 ditto --noacl "${source_driver}" "${candidate}"
 check_tree "${candidate}"
 [[ "$(version "${candidate}")" == "${new_version}" ]] || fail "staged version changed"
-chmod -R go-w,a-s "${candidate}"
+# coreaudiod reads the driver as _coreaudiod, whatever the source permissions were.
+chmod -R u+rwX,go+rX,go-w,a-s "${candidate}"
 change_owner -R root:wheel "${candidate}"
 if [[ -d ${driver} ]]; then
     "${helper}" exchange "${candidate}" "${driver}"
