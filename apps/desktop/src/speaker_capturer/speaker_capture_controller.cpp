@@ -90,7 +90,9 @@ void SpeakerCaptureController::Run(const std::shared_ptr<State>& state) {
              state->generation != generation;
     };
 
-    for (unsigned attempt = 1; !cancelled(); ++attempt) {
+    unsigned attempts = 0;
+    while (!cancelled()) {
+      const unsigned attempt = ++attempts;
       const uint64_t current_attempt = ++callback_attempt;
       lock.unlock();
       auto capturer = state->factory();
@@ -120,6 +122,7 @@ void SpeakerCaptureController::Run(const std::shared_ptr<State>& state) {
           state->running = true;
         }
         LOG_INFO("System audio capture started (attempt {})", attempt);
+        const auto started_at = std::chrono::steady_clock::now();
         while (!cancelled()) {
           if (state->wake.wait_for(lock, state->policy.health_interval,
                                    cancelled))
@@ -131,6 +134,9 @@ void SpeakerCaptureController::Run(const std::shared_ptr<State>& state) {
             LOG_WARN("System audio capture stopped unexpectedly");
             break;
           }
+          if (attempts && std::chrono::steady_clock::now() - started_at >=
+                              state->policy.retry_reset_after)
+            attempts = 0;
         }
       }
       {
@@ -145,18 +151,18 @@ void SpeakerCaptureController::Run(const std::shared_ptr<State>& state) {
       capturer.reset();
       lock.lock();
       if (cancelled()) break;
-      if (attempt >= state->policy.max_attempts) {
+      if (attempts >= state->policy.max_attempts) {
         LOG_ERROR(
             "System audio capture disabled after {} attempts; toggle audio "
             "or reconnect to retry",
-            attempt);
+            attempts);
         state->wake.wait(lock, cancelled);
         break;
       }
-      const auto delay =
-          state->policy.initial_delay * (1u << std::min(attempt - 1, 5u));
-      LOG_WARN("System audio capture failed (attempt {}); retry in {} ms",
-               attempt, delay.count());
+      const unsigned exponent = attempts == 0 ? 0 : std::min(attempts - 1, 5u);
+      const auto delay = state->policy.initial_delay * (1u << exponent);
+      LOG_WARN("Retrying system audio capture (attempt {}) in {} ms",
+               attempts + 1, delay.count());
       state->wake.wait_for(lock, delay, cancelled);
     }
   }

@@ -170,6 +170,14 @@ function setup_targets()
             add_files("apps/desktop/src/platform/linux/path_backend.cpp")
         end
 
+    target("speaker_capture_controller_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("rd_log")
+        add_includedirs("apps/desktop/src/speaker_capturer")
+        add_files("apps/desktop/tests/speaker_capture_controller_test.cpp",
+            "apps/desktop/src/speaker_capturer/speaker_capture_controller.cpp")
+
     target("macos_keyboard_modifier_state_test")
         set_kind("binary")
         set_default(false)

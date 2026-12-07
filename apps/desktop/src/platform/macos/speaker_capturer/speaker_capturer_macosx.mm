@@ -1,4 +1,5 @@
 #import <AVFoundation/AVFoundation.h>
+#import <CoreAudio/CoreAudio.h>
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
@@ -13,7 +14,12 @@
 #include "speaker_capturer_macosx.h"
 
 namespace {
+using Clock = std::chrono::steady_clock;
 constexpr auto kCaptureTimeout = std::chrono::seconds(2);
+constexpr auto kAudioCallbackTimeout = std::chrono::seconds(2);
+constexpr AudioObjectPropertyAddress kServiceRestarted{
+    kAudioHardwarePropertyServiceRestarted, kAudioObjectPropertyScopeGlobal,
+    kAudioObjectPropertyElementMain};
 
 std::string NSErrorToString(NSError* error) {
   if (!error) return "";
@@ -65,6 +71,7 @@ struct AudioCallbackState {
   std::mutex mutex;
   crossdesk::SpeakerCapturer::speaker_data_cb callback;
   std::atomic<bool> running{false};
+  std::atomic<Clock::time_point> last_audio{Clock::time_point{}};
 };
 }  // namespace
 
@@ -94,6 +101,7 @@ struct AudioCallbackState {
   const auto state = state_;
   std::lock_guard<std::mutex> lock(state->mutex);
   if (!state->callback || !state->running) return;
+  state->last_audio.store(Clock::now(), std::memory_order_relaxed);
 
   CMBlockBufferRef blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer);
   if (!blockBuffer) {
@@ -184,6 +192,7 @@ class SpeakerCapturerMacosx::Impl {
   SCStream* stream = nil;
   SpeakerCaptureDelegate* delegate = nil;
   dispatch_queue_t queue = nil;
+  AudioObjectPropertyListenerBlock restart_listener = nil;
   std::shared_ptr<AudioCallbackState> state;
 };
 
@@ -262,7 +271,18 @@ int SpeakerCapturerMacosx::Start() {
 
     auto start_reply = std::make_shared<CaptureReply<StreamReply>>();
     SCStream* stream = impl_->stream;
-    impl_->state->running = true;
+    const auto state = impl_->state;
+    state->running = true;
+    impl_->restart_listener = ^(UInt32, const AudioObjectPropertyAddress*) {
+      if (state->running.exchange(false))
+        LOG_WARN("Core Audio service restarted during system audio capture");
+    };
+    const OSStatus status = AudioObjectAddPropertyListenerBlock(
+        kAudioObjectSystemObject, &kServiceRestarted, impl_->queue, impl_->restart_listener);
+    if (status != noErr) {
+      LOG_WARN("Could not observe Core Audio service restarts: {}", status);
+      impl_->restart_listener = nil;
+    }
     [stream startCaptureWithCompletionHandler:^(NSError* error) {
       if (!start_reply->Complete({error}) && !error) {
         [stream stopCaptureWithCompletionHandler:nil];
@@ -279,6 +299,8 @@ int SpeakerCapturerMacosx::Start() {
       Stop();
       return -1;
     }
+    // Give a newly started stream a full interval to deliver its first buffer.
+    state->last_audio.store(Clock::now(), std::memory_order_relaxed);
     return 0;
   }
 }
@@ -289,6 +311,11 @@ int SpeakerCapturerMacosx::Stop() {
       std::lock_guard<std::mutex> lock(state->mutex);
       state->running = false;
       state->callback = nullptr;
+    }
+    if (impl_->restart_listener) {
+      AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &kServiceRestarted,
+                                            impl_->queue, impl_->restart_listener);
+      impl_->restart_listener = nil;
     }
     SCStream* stream = impl_->stream;
     impl_->stream = nil;
@@ -310,7 +337,13 @@ int SpeakerCapturerMacosx::Stop() {
   }
 }
 
-bool SpeakerCapturerMacosx::IsRunning() const { return impl_->state && impl_->state->running; }
+bool SpeakerCapturerMacosx::IsRunning() const {
+  const auto& state = impl_->state;
+  if (!state || !state->running) return false;
+  // ScreenCaptureKit delivers audio buffers even when the output is silent.
+  const auto last_audio = state->last_audio.load(std::memory_order_relaxed);
+  return Clock::now() - last_audio < kAudioCallbackTimeout;
+}
 
 int SpeakerCapturerMacosx::Destroy() {
   const int result = Stop();

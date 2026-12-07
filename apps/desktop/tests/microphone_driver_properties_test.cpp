@@ -62,6 +62,12 @@ int main(int, char** argv) {
   CheckText(driver, device, kAudioDevicePropertyDeviceUID, CFSTR("cn.crossdesk.microphone.device"));
   Check(Property<Float64>(driver, device, kAudioDevicePropertyNominalSampleRate) == 48000,
         "nominal rate");
+  Check(Property<UInt32>(driver, device, kAudioDevicePropertyDeviceCanBeDefaultDevice,
+                         kAudioObjectPropertyScopeInput) == 1,
+        "can be the default input device");
+  Check(Property<UInt32>(driver, device, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice,
+                         kAudioObjectPropertyScopeInput) == 0,
+        "cannot be the default system sounds device");
   const auto stream = Property<AudioObjectID>(driver, device, kAudioDevicePropertyStreams,
                                               kAudioObjectPropertyScopeInput);
   AudioObjectPropertyAddress outputs{kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput,

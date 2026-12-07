@@ -25,6 +25,7 @@ class SpeakerCaptureController {
     unsigned max_attempts = 3;
     std::chrono::milliseconds initial_delay{1000};
     std::chrono::milliseconds health_interval{100};
+    std::chrono::milliseconds retry_reset_after{10000};
   };
 
   SpeakerCaptureController(Factory factory,
