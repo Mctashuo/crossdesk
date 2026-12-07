@@ -42,6 +42,15 @@ check_tree() {
     fi
 }
 
+# coreaudiod loads the driver as _coreaudiod: every entry must be readable
+# (directories searchable) and none writable by other users.
+readable_tree() {
+    local entry
+    entry="$(find -P "${1}" \( ! -perm -o=r -o -type d ! -perm -o=x -o -perm -o=w \) -print -quit)" ||
+        fail "cannot inspect ${1}"
+    [[ -z ${entry} ]]
+}
+
 version() {
     local value
     [[ -f ${1}/Contents/Info.plist ]] || fail "missing Info.plist: ${1}"
@@ -141,7 +150,7 @@ if [[ -d ${driver} ]]; then installed_version="$(version "${driver}")" || instal
 mkdir -p "${socket_dir}"
 chmod 0755 "${socket_dir}"
 change_owner -h _coreaudiod "${socket_dir}"
-[[ ${new_version} != "${installed_version}" ]] || exit 0
+if [[ ${new_version} == "${installed_version}" ]] && readable_tree "${driver}"; then exit 0; fi
 
 # A pkg runs its own signed copy of the helper from its Scripts directory.
 # In the app the helper is nested code under Contents/MacOS.

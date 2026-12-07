@@ -54,6 +54,11 @@ inode="$(stat -f %i "${installed}")"
 touch "${installed}/only-in-version-one"
 as_uid 0 install "${app}" >"${tmp}/actions"
 [[ "$(stat -f %i "${installed}")" == "${inode}" && "$(restarts)" == 0 ]] || assert_failed "${LINENO}"
+# The same version installed unreadable (0700) is replaced and reloaded.
+chmod 0700 "${installed}" "${installed}/Contents"
+as_uid 0 install "${app}" >"${tmp}/actions"
+[[ "$(stat -f %Lp "${installed}")" == 755 && "$(stat -f %Lp "${installed}/Contents")" == 755 && "$(restarts)" == 1 ]] || assert_failed "${LINENO}"
+touch "${installed}/only-in-version-one"
 
 /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 2' "${src}/Contents/Info.plist"
 chmod 0666 "${src}/Contents/Info.plist"

@@ -70,8 +70,12 @@ verify_dependencies() {
     done < <(otool -L "$macho" | tail -n +2 | awk '{ print $1 }')
 }
 
-if [[ -n "$(find "${APP_BUNDLE}" \( ! -perm -o=r -o -type d ! -perm -o=x -o -perm -o=w \) -print -quit)" ]]; then
-    echo "Bundle contains entries other users cannot read or can write" >&2
+if ! unreadable="$(find "${APP_BUNDLE}" \( ! -perm -o=r -o -type d ! -perm -o=x -o -perm -o=w \) -print -quit)"; then
+    echo "Cannot inspect bundle permissions" >&2
+    exit 1
+fi
+if [[ -n "${unreadable}" ]]; then
+    echo "Bundle entry other users cannot read or can write: ${unreadable}" >&2
     exit 1
 fi
 

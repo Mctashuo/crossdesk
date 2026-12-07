@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Files created here must be readable by every user (see below).
+umask 022
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
@@ -82,9 +84,6 @@ ditto "$(dirname "${EXECUTABLE_PATH}")/CrossDeskMicrophone.driver" "${RESOURCES_
 install -m 0755 "${SCRIPT_DIR}/microphone_component.sh" "${RESOURCES_DIR}/microphone_component.sh"
 chmod +x "${MACOS_DIR}/crossdesk_updater"
 chmod +x "${MACOS_DIR}/${APP_NAME_UPPER}"
-# Build outputs may carry a private umask; installed code must be readable by
-# every user (coreaudiod loads the driver as _coreaudiod).
-chmod -R u+rwX,go+rX,go-w "${APP_BUNDLE}"
 
 if [ -f "${ICON_PATH}" ]; then
     cp "${ICON_PATH}" "${RESOURCES_DIR}/crossedesk.icns"
@@ -130,6 +129,9 @@ EOF
 
 xattr -cr "${APP_BUNDLE}" 2>/dev/null || true
 find "${APP_BUNDLE}" -name '._*' -delete
+# Build outputs may carry a private umask; installed code must be readable by
+# every user (coreaudiod loads the driver as _coreaudiod).
+chmod -R u+rwX,go+rX,go-w "${APP_BUNDLE}"
 
 "${SCRIPT_DIR}/bundle_app.sh" "${APP_BUNDLE}" "${BINARY_ARCH}" "$(dirname "${EXECUTABLE_PATH}")/libslint_cpp.dylib"
 "${SCRIPT_DIR}/verify_app.sh" "${APP_BUNDLE}" "${BINARY_ARCH}"
