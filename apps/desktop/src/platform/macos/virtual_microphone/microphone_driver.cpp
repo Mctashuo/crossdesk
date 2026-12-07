@@ -33,7 +33,10 @@ struct Plugin final : aspl::DriverRequestHandler {
     params.ChannelCount = 1;
     params.SampleRate = rate;
     params.ZeroTimeStampPeriod = rate;
-    params.CanBeDefault = false;
+    // System Settings and apps that follow the system input only list input
+    // devices that can be the default. It is input-only, so never a system
+    // sound output.
+    params.CanBeDefault = true;
     params.CanBeDefaultForSystemSounds = false;
     auto device = std::make_shared<aspl::Device>(context, params);
     aspl::StreamParameters stream;
