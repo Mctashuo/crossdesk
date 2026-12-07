@@ -75,6 +75,48 @@ int main() {
                            kVK_CapsLock, kCGEventFlagMaskShift, caps_lock_press);
   ok &= ExpectFlagsChanged("Shift up", capturer, forwarded, kVK_Shift, 0,
                            {{0xA0, false}});
+
+  // Hardware reports which side is held; every edge keeps its own key.
+  constexpr CGEventFlags kLeftCmd = 0x08, kRightCmd = 0x10, kRightCtrl = 0x2000;
+  const CGEventFlags cmd = kCGEventFlagMaskCommand;
+  ok &= ExpectFlagsChanged("Left Command down", capturer, forwarded, kVK_Command,
+                           cmd | kLeftCmd, {{0x5B, true}});
+  ok &= ExpectFlagsChanged("Right Command down", capturer, forwarded,
+                           kVK_RightCommand, cmd | kLeftCmd | kRightCmd,
+                           {{0x5C, true}});
+  ok &= ExpectFlagsChanged("Left Command up while right held", capturer,
+                           forwarded, kVK_Command, cmd | kRightCmd,
+                           {{0x5B, false}});
+  ok &= ExpectFlagsChanged("Right Command up", capturer, forwarded,
+                           kVK_RightCommand, 0, {{0x5C, false}});
+
+  // Synthetic events without side bits must still release what was pressed.
+  ok &= ExpectFlagsChanged("Bare left Command down", capturer, forwarded,
+                           kVK_Command, cmd, {{0x5B, true}});
+  ok &= ExpectFlagsChanged("Bare right Command down", capturer, forwarded,
+                           kVK_RightCommand, cmd, {});
+  ok &= ExpectFlagsChanged("Bare left Command up", capturer, forwarded,
+                           kVK_Command, cmd, {});
+  ok &= ExpectFlagsChanged("Bare right Command up releases the held key",
+                           capturer, forwarded, kVK_RightCommand, 0,
+                           {{0x5B, false}});
+
+  // A flags change naming another key must not release the wrong key.
+  ok &= ExpectFlagsChanged("Command down", capturer, forwarded, kVK_Command,
+                           cmd | kLeftCmd, {{0x5B, true}});
+  ok &= ExpectFlagsChanged("Command cleared by a non-modifier keycode",
+                           capturer, forwarded, kVK_ANSI_A, 0, {{0x5B, false}});
+  ok &= ExpectFlagsChanged("Two families in one change", capturer, forwarded,
+                           kVK_Command, cmd | kCGEventFlagMaskShift,
+                           {{0xA0, true}, {0x5B, true}});
+  ok &= ExpectFlagsChanged("Both families released", capturer, forwarded,
+                           kVK_ANSI_A, 0, {{0xA0, false}, {0x5B, false}});
+  ok &= ExpectFlagsChanged("Right Control down", capturer, forwarded,
+                           kVK_RightControl,
+                           kCGEventFlagMaskControl | kRightCtrl, {{0xA3, true}});
+  ok &= ExpectFlagsChanged("Right Control up", capturer, forwarded,
+                           kVK_RightControl, 0, {{0xA3, false}});
+
   if (ok) std::cout << "macOS keyboard capture: PASS\n";
   return ok ? 0 : 1;
 }

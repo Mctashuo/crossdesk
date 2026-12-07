@@ -11,6 +11,7 @@
 
 #include "device_controller.h"
 #include "mac_fullscreen_shortcut.h"
+#include "mac_modifier_keys.h"
 #include "macos_keyboard_modifier_state.h"
 
 namespace crossdesk {
@@ -33,6 +34,8 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
                           bool extended = false) override;
   bool ConsumeLocalFullscreenKey(CGKeyCode key_code, CGEventRef event,
                                  bool is_down);
+  void ForwardModifierEdges(CGEventFlags flags, CGKeyCode key_code);
+  void ResumeAfterTapDisabled();
 
  private:
   CFMachPortRef event_tap_ = nullptr;
@@ -42,10 +45,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
 
  public:
   bool caps_lock_flag_ = false;
-  bool shift_flag_ = false;
-  bool control_flag_ = false;
-  bool option_flag_ = false;
-  bool command_flag_ = false;
+  MacModifierKeys modifier_keys_;
   int fn_key_code_ = 0x3F;
   MacKeyboardModifierState injected_modifier_state_;
 };
