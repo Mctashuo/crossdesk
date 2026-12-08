@@ -32,18 +32,43 @@ class MacModifierKeys {
 
   // Adopts the current state without reporting edges, e.g. when capture
   // starts while a modifier is already held.
-  void Reset(CGEventFlags flags) { pressed_ = Resolve(0, flags, kMacModifierKeyUnknown); }
+  void Reset(CGEventFlags flags) {
+    pressed_ = Resolve(0, flags, kMacModifierKeyUnknown);
+    for (int i = 0; i < 8; ++i) reported_vk_[i] = kKeys[i].vk_code;
+  }
 
   // Applies the flags of a flags-changed event and reports the changed keys,
   // releases first so a remote chord never briefly holds both states.
   Edges Apply(CGEventFlags flags, CGKeyCode key_code) {
     const uint8_t next = Resolve(pressed_, flags, key_code);
+    const uint8_t pressed_now = next & ~pressed_;
+    const int named = KeyIndex(key_code);
+    // Keys reported as down on the remote host, updated edge by edge.
+    uint8_t held = pressed_;
     Edges edges;
     for (bool is_down : {false, true}) {
       for (int i = 0; i < 8; ++i) {
         const uint8_t bit = 1u << i;
-        if (((pressed_ ^ next) & bit) && ((next & bit) != 0) == is_down)
-          edges.items[edges.count++] = {kKeys[i].vk_code, is_down};
+        if (!((pressed_ ^ next) & bit) || ((next & bit) != 0) != is_down)
+          continue;
+        if (is_down) {
+          // macOS modifier remapping can deliver a press whose keycode names
+          // a key of another family than its flags, e.g. Caps Lock mapped to
+          // Control arrives as the Right Command keycode with Control flags.
+          // The keycode is the key the user expects the remote to receive, so
+          // the press and its later release both use it. Only a lone press
+          // qualifies, and the named key must be up before and after:
+          // otherwise the event moved that key itself.
+          reported_vk_[i] = kKeys[i].vk_code;
+          if (pressed_now == bit && (pressed_ & ~next) == 0 && named >= 0 &&
+              FamilyOf(named) != FamilyOf(i) &&
+              ((pressed_ | next) & (1u << named)) == 0)
+            reported_vk_[i] = kKeys[named].vk_code;
+        }
+        // A remapped key can share its code with the real key. The remote
+        // sees one press until the last of them is released.
+        held = is_down ? held | bit : held & ~bit;
+        if (!HeldElsewhere(held, i)) edges.items[edges.count++] = {reported_vk_[i], is_down};
       }
     }
     pressed_ = next;
@@ -97,7 +122,23 @@ class MacModifierKeys {
     return next;
   }
 
+  static int KeyIndex(CGKeyCode key_code) {
+    for (int i = 0; i < 8; ++i)
+      if (kKeys[i].key_code == key_code) return i;
+    return -1;
+  }
+  static int FamilyOf(int key_index) { return key_index / 2; }
+  bool HeldElsewhere(uint8_t held, int key_index) const {
+    for (int j = 0; j < 8; ++j)
+      if (j != key_index && (held & (1u << j)) &&
+          reported_vk_[j] == reported_vk_[key_index])
+        return true;
+    return false;
+  }
+
   uint8_t pressed_ = 0;
+  // The code each held key was reported with, so its release always matches.
+  int reported_vk_[8] = {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C};
 };
 
 }  // namespace crossdesk
