@@ -35,9 +35,19 @@ bool HasCrossDeskMicrophone() {
   CFStringRef uid = CFSTR("cn.crossdesk.microphone.device");
   AudioDeviceID device = kAudioObjectUnknown;
   UInt32 size = sizeof(device);
-  return AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof(uid),
-                                    &uid, &size, &device) == noErr &&
-         device != kAudioObjectUnknown;
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof(uid),
+                                 &uid, &size, &device) != noErr ||
+      device == kAudioObjectUnknown)
+    return false;
+  // Forwarding writes to the playback side. Earlier fork drivers published the
+  // same UID with only an input stream; until coreaudiod reloads the upgraded
+  // driver, that device must report restart_required rather than ready.
+  AudioObjectPropertyAddress streams{kAudioDevicePropertyStreams,
+                                     kAudioObjectPropertyScopeOutput,
+                                     kAudioObjectPropertyElementMain};
+  UInt32 streams_size = 0;
+  return AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &streams_size) == noErr &&
+         streams_size >= sizeof(AudioStreamID);
 }
 
 void OpenPrivacyPreferences(const char *pane) {
