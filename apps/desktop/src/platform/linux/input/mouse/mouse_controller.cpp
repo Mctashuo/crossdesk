@@ -72,8 +72,6 @@ void PlatformMouseController::UpdateDisplayInfoList(
   if (last_display_index_ < 0 ||
       last_display_index_ >= static_cast<int>(display_info_list_.size())) {
     last_display_index_ = -1;
-    last_norm_x_ = -1.0;
-    last_norm_y_ = -1.0;
   }
 }
 
@@ -117,7 +115,7 @@ unsigned PlatformMouseController::ReleasePressedButtons(unsigned mask) {
 }
 
 int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
-                                             int display_index) {
+                                             int display_index, uint64_t) {
   if (remote_action.type != ControlType::mouse) {
     return 0;
   }
@@ -137,7 +135,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
     XFlush(display_);
     return 0;
   }
-  if (!mouse.relative && (mouse.flag == MouseFlag::move || button)) {
+  if (!mouse.relative && (mouse.flag == MouseFlag::move || button || remote_action.mouse_display >= 0)) {
     // Button packets carry their own position. Hover motion may be lost or
     // arrive on the other stream after the button.
     int result;
@@ -148,7 +146,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
     } else {
       result = PositionX11Pointer(mouse, display_index);
     }
-    if (mouse.flag == MouseFlag::move || (down && result != 0)) return result;
+    if (mouse.flag == MouseFlag::move || ((!button || down) && result != 0)) return result;
     // Always release an existing press, even if its display disappeared.
   }
 

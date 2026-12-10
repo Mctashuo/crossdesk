@@ -12,11 +12,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_BUNDLE="$1"
 SIGN_IDENTITY="${CROSSDESK_MACOS_SIGN_IDENTITY:--}"
 SIGN_ARGS=(--force --sign "$SIGN_IDENTITY")
+APP_ARGS=()
 
 case "$SIGN_IDENTITY" in
     -) ;;
     "Developer ID Application: "*)
         SIGN_ARGS+=(--options runtime --timestamp)
+        APP_ARGS+=(--entitlements "$SCRIPT_DIR/entitlements.plist")
         ;;
     *)
         echo "CROSSDESK_MACOS_SIGN_IDENTITY must be a full Developer ID Application name or '-'." >&2
@@ -28,7 +30,7 @@ if [[ -n "${CROSSDESK_MACOS_KEYCHAIN:-}" ]]; then
     SIGN_ARGS+=(--keychain "$CROSSDESK_MACOS_KEYCHAIN")
 fi
 
-for executable in CrossDesk crossdesk_updater crossdesk_microphone_helper; do
+for executable in CrossDesk crossdesk_updater; do
     if [[ ! -x "$APP_BUNDLE/Contents/MacOS/$executable" ]]; then
         echo "Missing app executable: $APP_BUNDLE/Contents/MacOS/$executable" >&2
         exit 1
@@ -45,10 +47,8 @@ fi
 while IFS= read -r -d '' library; do
     codesign "${SIGN_ARGS[@]}" "$library"
 done < <(find "$APP_BUNDLE/Contents/Frameworks" -type f -name '*.dylib' -print0)
-codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}/Contents/Resources/CrossDeskMicrophone.driver"
-codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}/Contents/MacOS/crossdesk_microphone_helper"
 codesign "${SIGN_ARGS[@]}" "$APP_BUNDLE/Contents/MacOS/crossdesk_updater"
-codesign "${SIGN_ARGS[@]}" --entitlements "${SCRIPT_DIR}/entitlements.plist" "$APP_BUNDLE"
+codesign "${SIGN_ARGS[@]}" ${APP_ARGS[@]+"${APP_ARGS[@]}"} "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 
 echo "App signed with: $SIGN_IDENTITY"

@@ -175,6 +175,13 @@ int main() {
                "a stepped wheel must not merge");
   ok &= Expect(dispatcher.Push("b", Scroll(0, 6)) == Result::queued,
                "a precise scroll after a stepped wheel must not merge");
+  auto detached = Scroll(0, 7);
+  detached.mouse_display = 1;
+  ok &= Expect(dispatcher.Push("b", detached) == Result::queued,
+               "precise scroll on another display must not merge");
+  detached.m.x = 0.75f;
+  ok &= Expect(dispatcher.Push("b", detached) == Result::coalesced,
+               "motion on the same detached display can merge");
   {
     std::lock_guard lock(mutex);
     release_first = true;
@@ -183,13 +190,17 @@ int main() {
   dispatcher.WaitIdle();
 
   std::lock_guard lock(mutex);
-  ok &= Expect(applied.size() == 10, "unexpected injected packet count");
-  if (applied.size() == 10) {
+  ok &= Expect(applied.size() == 11, "unexpected injected packet count");
+  if (applied.size() == 11) {
     ok &= Expect(applied[4].first == "c" && applied[4].second.m.scroll_y == 2 &&
                      applied[5].second.m.scroll_phase == P::ended &&
                      applied[6].second.m.momentum_phase == M::changed &&
                      applied[6].second.m.scroll_y == 4,
                  "staged scrolls merged across a boundary");
+    ok &= Expect(applied.back().second.mouse_display == 1 &&
+                     applied.back().second.m.x == 0.75f && applied.back().second.m.scroll_y == 14,
+                 "merged motion must retain its display and latest hotspot");
+    applied.pop_back();
     applied.erase(applied.begin() + 4, applied.begin() + 7);
   }
   if (applied.size() == 7) {

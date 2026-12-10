@@ -12,15 +12,18 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
 #include "screen_capturer.h"
-#include "screen_capture_method.h"
+#include "capture_dib.h"
+#include "capture_backend_policy.h"
 #include "privacy_controller.h"
 // Relative: platform include directories stay private to the capture target.
 #include "../virtual_display/virtual_display_provisioner.h"
@@ -42,7 +45,15 @@ class ScreenCapturerWin : public ScreenCapturer {
   int Destroy() override;
   int Start(bool show_cursor) override;
   int Stop() override;
+  // Lifecycle calls run on the device thread. Poll from its event loop while
+  // the capture thread drains callbacks. Destroy() waits for final ownership.
+  std::optional<int> TryStop();
   void SetCaptureFrameRate(int fps) override;
+  const char* CaptureMethod() const override { return delivered_method_.load(); }
+  // Desktop controllers draw their local pointer. Prepare a separate image for
+  // Web peers that require cursor pixels, without switching the desktop stream.
+  void EnableWebCursorFrames() { web_cursor_frames_ = true; }  // Before Init.
+  bool PrepareWebCursorFrame(const std::string& stream_id, MiniRtcVideoFrame& frame);
   // Applied on the capture-management thread, including secure-desktop capture.
   void SetCursorCapture(bool enabled) {
     show_cursor_.store(enabled, std::memory_order_relaxed);
@@ -72,12 +83,16 @@ class ScreenCapturerWin : public ScreenCapturer {
  private:
   // Outlives each backend, including replacement sessions after fallback.
   std::atomic<int> capture_frame_rate_{60};
+  std::atomic<const char*> delivered_method_{""};
   std::unique_ptr<ScreenCapturer> impl_;
   // Serializes backend replacement (secure-desktop recovery runs on the
   // management thread) against the public entry points that dereference it.
   // Lock order: impl_mutex_ before alias_mutex_; never the reverse.
   std::mutex impl_mutex_;
   bool unattended_host_ = false;
+  bool web_cursor_frames_ = false;
+  CaptureDib web_cursor_patch_;
+  std::vector<uint8_t> web_cursor_nv12_;  // Borrowed through the synchronous send.
   bool PrepareUnattendedDisplay();
   void UpdateNativeCursor(ScreenCapturer* backend);
   void ReleaseNativeCursor();
@@ -102,12 +117,16 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::atomic<bool> native_output_error_logged_{false};
   std::atomic<bool> running_{false};
   std::atomic<ULONGLONG> last_capture_progress_tick_{0};
-  std::atomic<bool> backend_frame_received_{false}, backend_reset_pending_{false};
+  std::atomic<ULONGLONG> last_backend_delivery_tick_{0};
+  std::atomic<bool> backend_reset_pending_{false};
   std::atomic<bool> display_probe_requested_{false};
   ULONGLONG next_idle_display_probe_ = 0;
   ULONGLONG last_display_probe_tick_ = 0;
   ULONGLONG last_capture_retry_tick_ = 0;
   HeadlessRecovery headless_recovery_;
+  bool prefer_closed_panel_gdi_ = false;
+  // Recovery resumes after the active backend in the order used to start it.
+  std::array<ScreenCaptureMethod, 3> backend_order_ = WindowsCaptureBackendOrder();
   std::atomic<bool> paused_{false};
   std::atomic<bool> show_cursor_{true};
   bool applied_show_cursor_ = true;
@@ -118,6 +137,11 @@ class ScreenCapturerWin : public ScreenCapturer {
   // set, trying the same ordered backends on the replacement target.
   VirtualDisplayProvisioner virtual_display_;
   std::thread virtual_display_thread_;
+  std::atomic<bool> privacy_virtual_capture_{false};
+  std::vector<DisplayInfo> pre_privacy_displays_;
+  std::string pre_privacy_replacement_;
+  int pre_privacy_replacement_slot_ = -1;
+  int pre_privacy_monitor_ = -1;
   std::atomic<bool> virtual_display_ready_{false};
   std::atomic<bool> virtual_display_busy_{false};
   ULONGLONG last_virtual_adoption_tick_ = 0;
@@ -134,7 +158,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   std::atomic<bool> secure_desktop_capture_active_{false};
   std::atomic<bool> post_secure_desktop_waiting_for_frame_{false};
   std::atomic<ULONGLONG> post_secure_desktop_started_tick_{0};
-  std::thread secure_capture_thread_;
+  std::future<int> capture_task_;
   HANDLE secure_frame_mapping_ = nullptr;
   HANDLE secure_frame_ready_event_ = nullptr;
   uint8_t* secure_frame_view_ = nullptr;
@@ -149,6 +173,7 @@ class ScreenCapturerWin : public ScreenCapturer {
   void BuildCanonicalFromImpl(std::vector<DisplayInfo> displays);
   void RebuildAliasesFromImpl(bool preserve_backend_slots = false);
   void RestoreMonitor(int monitor_index);
+  void ApplyDxgiFallback(ScreenCaptureMethod method);
   bool PrepareBackend(std::unique_ptr<ScreenCapturer> candidate,
                       int monitor_index, bool start_capture);
   bool StartPreferredBackend(int monitor_index,
@@ -158,21 +183,23 @@ class ScreenCapturerWin : public ScreenCapturer {
                          const char* stream_id,
                          const MiniRtcNativeVideoFrame* native_frame = nullptr,
                          bool from_secure_desktop = false);
-  void StopSecureCaptureThread();
+  void RequestStop();
+  int FinishStop();
   bool RestartCaptureBackendAfterSecureDesktop();
   void CheckCaptureProgress(ULONGLONG now);
   void CheckDisplayPresence(ULONGLONG now);
   void RestorePhysicalDisplay();
+  int RestorePrivacyStreamMapping();
   void RestorePhysicalDisplayMode();
   // Virtual display provisioning runs off the caller's thread.
   void JoinVirtualDisplayThread();
   void BeginVirtualDisplayProvisioning();
-  void BeginVirtualDisplayRelease();
+  void ReleaseVirtualDisplay();
   // Management thread: once the worker plugged the virtual display, replace
   // the GDI compatibility backend with a GPU backend on that display.
   void MaybeAdoptVirtualDisplay();
   void ApplyCursorCaptureSetting();
-  void SecureDesktopCaptureLoop(bool normal_backend_suspended);
+  int SecureDesktopCaptureLoop(bool normal_backend_suspended);
   bool GetCurrentCaptureRegion(int* left, int* top, int* width, int* height,
                                std::string* display_name);
   bool StartSecureDesktopSharedCapture(DWORD session_id, int left, int top,

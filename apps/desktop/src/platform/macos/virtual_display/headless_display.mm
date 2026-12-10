@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 
 #include "headless_display.h"
+#include "display_info.h"
 #include "display_resolution_mac.h"
 #include "rd_log.h"
 
@@ -35,12 +36,11 @@
 namespace crossdesk {
 namespace {
 
-constexpr char kDisplayName[] = "CrossDesk Virtual Display";
 constexpr uint32_t kVendor = 0x4352;
 constexpr uint32_t kProduct = 1;
 constexpr uint32_t kMaxDisplayWidth = 3840;
 
-CDVirtualDisplay* CreateDisplay() {
+CDVirtualDisplay* CreateDisplay(unsigned serial = 1) {
   Class descriptor_class = NSClassFromString(@"CGVirtualDisplayDescriptor");
   Class mode_class = NSClassFromString(@"CGVirtualDisplayMode");
   Class settings_class = NSClassFromString(@"CGVirtualDisplaySettings");
@@ -50,14 +50,14 @@ CDVirtualDisplay* CreateDisplay() {
 
   @try {
     CDVirtualDisplayDescriptor* descriptor = [[descriptor_class alloc] init];
-    descriptor.name = @(kDisplayName);
+    descriptor.name = @(kCrossDeskVirtualDisplayName);
     descriptor.maxPixelsWide = kMaxDisplayWidth;
     descriptor.maxPixelsHigh = kMaxDisplayWidth * 9 / 16;
     descriptor.sizeInMillimeters = CGSizeMake(509, 286);
     // Stable identity, distinct from standalone Snug screens.
     descriptor.vendorID = kVendor;
     descriptor.productID = kProduct;
-    descriptor.serialNum = 1;
+    descriptor.serialNum = serial;
 
     CDVirtualDisplay* screen = [(CDVirtualDisplay*)[display_class alloc]
         initWithDescriptor:descriptor];
@@ -96,11 +96,18 @@ bool IsSystemPlaceholder(CGDirectDisplayID id) {
 
 }  // namespace
 
+CFTypeRef CreateMacPrivacyVirtualDisplay(CGDirectDisplayID& id) {
+  auto* screen = CreateDisplay(2);
+  if (!screen) return nullptr;
+  id = screen.displayID;
+  return CFBridgingRetain(screen);
+}
+
 MacHeadlessDisplay::~MacHeadlessDisplay() { Release(); }
 
 const char* MacHeadlessDisplay::NameFor(CGDirectDisplayID id) {
   return CGDisplayVendorNumber(id) == kVendor && CGDisplayModelNumber(id) == kProduct &&
-         CGDisplaySerialNumber(id) == 1 ? kDisplayName : nullptr;
+         CGDisplaySerialNumber(id) == 1 ? kCrossDeskVirtualDisplayName : nullptr;
 }
 
 void MacHeadlessDisplay::Release() {

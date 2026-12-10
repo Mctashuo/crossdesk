@@ -26,7 +26,70 @@ namespace {
 constexpr auto kPresenceProbeTimeout = std::chrono::seconds(5);
 constexpr auto kPresenceRefreshInterval = std::chrono::seconds(30);
 constexpr auto kPresenceRetryInterval = std::chrono::seconds(1);
+constexpr auto kSignalRetryInterval = std::chrono::minutes(2);
 }  // namespace
+
+bool GuiRuntime::IdConnectionsAllowed() const {
+  const bool saved = config_center_->IsIpDirectOnly();
+#ifdef _WIN32
+  if (managed_host_frontend_) return !host_ip_policy_.BlocksIdViewer(saved);
+#endif
+  return !saved;
+}
+
+std::shared_future<void> GuiRuntime::QueueIdPeerClose(MiniRtcPeerPtr* peer,
+    std::shared_ptr<PeerEventHandler> events, std::string transmission_id) {
+  auto destroy = [peer, events = std::move(events), id = transmission_id,
+                  local = IsLocalPeer(peer)]() mutable {
+    if (events) events->Deactivate();
+    if (!local) MiniRtcLeaveConnection(peer, id.c_str());
+    UnbindLocalPeer(peer);
+    MiniRtcDestroyPeer(&peer);
+  };
+  auto completion = session_cleanup_queue_.PostTask(destroy).share();
+  id_peer_closes_.push_back({std::move(transmission_id), std::move(destroy), completion});
+  return completion;
+}
+
+GuiRuntime::IdPeerClose* GuiRuntime::FindIdPeerClose(const std::string& id) {
+  const auto it = std::find_if(id_peer_closes_.begin(), id_peer_closes_.end(),
+      [&](const IdPeerClose& close) { return close.transmission_id == id; });
+  return it == id_peer_closes_.end() ? nullptr : &*it;
+}
+
+void GuiRuntime::PollIdPeerCloses() {
+  for (auto it = id_peer_closes_.begin(); it != id_peer_closes_.end();) {
+    if (it->completion.valid() &&
+        it->completion.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      try {
+        it->completion.get();
+        it = id_peer_closes_.erase(it);
+        continue;
+      } catch (const std::exception& error) {
+        LOG_ERROR("ID peer teardown failed: {}", error.what());
+        it->completion = {};
+      }
+    }
+    ++it;
+  }
+}
+
+void GuiRuntime::RetryFailedIdPeerCloses() {
+  PollIdPeerCloses();
+  for (auto& close : id_peer_closes_)
+    if (!close.completion.valid())
+      close.completion = session_cleanup_queue_.PostTask(close.destroy).share();
+}
+
+bool GuiRuntime::IdPeerCleanupFailed() const {
+  return std::any_of(id_peer_closes_.begin(), id_peer_closes_.end(),
+      [](const IdPeerClose& close) { return !close.completion.valid(); });
+}
+
+bool GuiRuntime::IdConnectionsStopped() const {
+  return config_center_->IsIpDirectOnly() && (managed_host_frontend_ || !peer_) &&
+         id_peer_closes_.empty();
+}
 
 bool GuiRuntime::HasActiveSession() {
   if (lan_ && !lan_->Quiescent()) return true;
@@ -49,9 +112,6 @@ void GuiRuntime::MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) {
   std::lock_guard delivery_lock(audio_delivery_mutex_);
   props->audio_capture_button_pressed_ = false;
   props->audio_allowed_ = false;
-#ifdef __APPLE__
-  if (props->microphone_playback_) props->microphone_playback_->DiscardPlayback();
-#endif
   devices_.ClearAudio(props->remote_id_);
   // Capable peers stop sending to this controller on the next subscription;
   // old peers remain muted by the local receive gate above.
@@ -72,7 +132,7 @@ void GuiRuntime::UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props) 
 }
 
 void GuiRuntime::HandleConnectionStatusChange() {
-  if (!signal_connected_ || !peer_) {
+  if (!IdConnectionsAllowed() || !signal_connected_ || !peer_) {
     return;
   }
   const auto now = std::chrono::steady_clock::now();
@@ -93,6 +153,54 @@ void GuiRuntime::HandleConnectionStatusChange() {
     next_presence_refresh_at_ = now + kPresenceRefreshInterval;
   } else {
     need_to_send_recent_connections_ = true;
+  }
+}
+
+void GuiRuntime::PollPendingIdJoins() {
+  std::vector<std::shared_ptr<RemoteSession>> pending;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    for (const auto& [_, props] : remote_sessions_) {
+      if (props && props->polling_join_ && !props->closing_) pending.push_back(props);
+    }
+  }
+  for (const auto& props : pending) PollIdJoin(props);
+}
+
+void GuiRuntime::PollIdJoin(const std::shared_ptr<RemoteSession>& props) {
+  using Phase = MiniRtcJoinProgress;
+  const auto phase = MiniRtcPollTrackedJoin(props->peer_, props->join_attempt_);
+  switch (phase) {
+    case Phase::WaitingForLogin:
+    case Phase::Submitted:
+    case Phase::Received:
+      return;
+    case Phase::LoginTimeout: props->join_error_ = "连接信令服务器超时，请检查网络后重试。"; break;
+    case Phase::ResponseTimeout: props->join_error_ = "等待连接应答超时，请重试。"; break;
+    case Phase::ReceivedTimeout: props->join_error_ = "对端已收到请求，但未能开始连接，请重试。"; break;
+    case Phase::CertificateError: props->join_error_ = "服务器 TLS 证书校验失败"; break;
+    case Phase::SignalInterrupted: props->join_error_ = "信令连接失败"; break;
+    case Phase::SendFailed: props->join_error_ = "连接请求发送失败，请重试。"; break;
+    case Phase::RemoteLeft: props->join_error_ = "设备离线"; break;
+    case Phase::InvalidOffer:
+    case Phase::Unknown: props->join_error_ = "对等连接失败"; break;
+    case Phase::Negotiating:
+      props->join_handed_off_ = true;
+      break;
+    case Phase::Rejected:  // The structured rejection carries the cooldown and password prompt.
+    case Phase::Cancelled:
+      break;
+  }
+  props->polling_join_ = false;
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - props->join_started_).count();
+  LOG_INFO("ID join attempt={} result={} elapsed_ms={}", props->join_attempt_,
+           static_cast<int>(phase), elapsed);
+  if (props->join_error_) {
+    CancelPendingConnection(props->remote_id_);
+    CloseRemoteSession(props);
+    ResetRemoteSessionResources(props);
+    props->connection_auth_.Complete();
   }
 }
 
@@ -118,6 +226,7 @@ void GuiRuntime::HandlePendingRejoins() {
 
 void GuiRuntime::CancelPendingConnection(const std::string& remote_id) {
   pending_reconnects_.erase(remote_id);
+  reconnect_errors_.erase(remote_id);
   if (auto props = FindRemoteSession(remote_id)) props->rejoin_ = false;
   std::lock_guard lock(pending_presence_probe_mutex_);
   if (pending_presence_remote_id_ != remote_id) return;
@@ -201,8 +310,10 @@ void GuiRuntime::HandlePresenceProbeTimeout() {
 
 void GuiRuntime::HandleServerControllerDisconnected(
     const std::string& remote_id, const char* reason) {
-  if (auto events = ControllerEvents(remote_id))
+  if (auto events = ControllerEvents(remote_id)) {
+    events->ClipboardText().Forget(remote_id);
     transfers_.Cancel(events.get(), remote_id);
+  }
   {
     std::lock_guard lock(display_resolution_commands_mutex_);
     initial_display_resolutions_.erase(remote_id);
@@ -210,22 +321,23 @@ void GuiRuntime::HandleServerControllerDisconnected(
 
   bool has_connected_controller = false;
   std::string remaining_controller_id;
-  MicrophoneUpdate microphone_update;
   IncomingSessionSnapshot snapshot;
   {
     std::unique_lock lock(connection_status_mutex_);
     connection_status_.erase(remote_id);
-#ifdef __APPLE__
-    microphone_update = microphone_.OnDisconnect(remote_id);
-#endif
+    controller_connection_epochs_.erase(remote_id);
+    controller_display_windows_.erase(remote_id);
+    cursor_image_controllers_.erase(remote_id);
     incoming_controllers_changed_ = true;
     preview_subscriptions_.Remove(remote_id);
+    if (pending_disconnect_lock_ && pending_disconnect_lock_->id == remote_id)
+      pending_disconnect_lock_.reset();
     disconnect_lock_.Disconnected(remote_id,
         config_center_->IsLockOnDisconnect() &&
         !(managed_host_frontend_ && remote_id.rfind("lan/", 0) != 0));
     remote_input_.Disconnect(remote_id);
     devices_.OnControllerConnectionsChanged();
-    connection_host_names_.erase(remote_id);
+    controller_hosts_.erase(remote_id);
     incoming_sessions_.Disconnected(remote_id);
     snapshot = incoming_sessions_.Snapshot();
     controller_history_.erase(remote_id);
@@ -252,8 +364,8 @@ void GuiRuntime::HandleServerControllerDisconnected(
     }
   }
   incoming_session_publisher_.Submit(std::move(snapshot));
-  DeliverMicrophoneUpdate(microphone_update);
   clipboard_.ForgetWeb(remote_id);
+  ReleaseIncomingMicrophone(remote_id);
   if (has_connected_controller) {
     remote_client_id_ = remaining_controller_id;
     return;
@@ -268,11 +380,63 @@ void GuiRuntime::HandleServerControllerDisconnected(
   audio_capture_ = false;
 }
 
+void GuiRuntime::SendDisconnectLockResult(const std::string& id, uint32_t request, bool accepted) {
+  RemoteAction reply{};
+  reply.type = ControlType::disconnect_lock_result;
+  reply.lock_request_id = request;
+  reply.lock_accepted = accepted;
+  const auto message = reply.to_json();
+  SendControllerData(id, message.data(), message.size(), control_data_label_.c_str());
+}
+
+void GuiRuntime::QueueDisconnectLock(const std::string& id, PeerEventHandler* source, uint32_t request) {
+  if (ControllerEvents(id).get() != source || !IsAuthorizedController(id)) return;
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
+  {
+    std::unique_lock lock(connection_status_mutex_);
+    const auto epoch = controller_connection_epochs_.find(id);
+    if (epoch != controller_connection_epochs_.end() && disconnect_lock_.IsOnlyController(id) &&
+        !config_center_->IsLockOnDisconnect() && !pending_disconnect_lock_) {
+      pending_disconnect_lock_ = {id, request, epoch->second,
+          std::chrono::steady_clock::now() + std::chrono::seconds(3)};
+      return;
+    }
+  }
+#endif
+  SendDisconnectLockResult(id, request, false);
+}
+
 void GuiRuntime::HandleScreenLock() {
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
+  std::optional<PendingDisconnectLock> request;
+  std::pair<bool, bool> policy;
+  {
+    std::unique_lock lock(connection_status_mutex_);
+    request = std::exchange(pending_disconnect_lock_, std::nullopt);
+    policy = {config_center_->IsLockOnDisconnect(), HasOtherLockControllers()};
+  }
+  if (request && IsAuthorizedController(request->id)) {
+    std::unique_lock lock(connection_status_mutex_);
+    const auto epoch = controller_connection_epochs_.find(request->id);
+    if (epoch != controller_connection_epochs_.end() && epoch->second == request->epoch) {
+      const bool accepted = !stopping_ && !config_center_->IsLockOnDisconnect() &&
+          disconnect_lock_.IsOnlyController(request->id) && !HasOtherLockControllers() &&
+          std::chrono::steady_clock::now() < request->deadline && LockScreen();
+      lock.unlock();
+      SendDisconnectLockResult(request->id, request->request, accepted);
+    }
+  }
+  if (advertised_disconnect_policy_ != policy) {
+    advertised_disconnect_policy_ = policy;
+    for (const auto& id : ConnectedControllers())
+      if ((!managed_host_frontend_ || id.rfind("lan/", 0) == 0) && IsAuthorizedController(id))
+        AnnounceHostCapabilities(id);
+  }
+#endif
   // Serialize request consumption with incoming admission so a reconnect
   // cancels a pending lock before it can interrupt the new controller.
   std::unique_lock lock(connection_status_mutex_);
-  if (!disconnect_lock_.TakeRequest(config_center_->IsLockOnDisconnect()))
+  if (!disconnect_lock_.TakeRequest(config_center_->IsLockOnDisconnect() && !HasOtherLockControllers()))
     return;
   // Restore while the interactive desktop is still available. This forced
   // path does not reacquire connection_status_mutex_.
@@ -285,7 +449,7 @@ void GuiRuntime::HandleScreenLock() {
 int GuiRuntime::RequestSingleDevicePresence(const std::string& remote_id,
                                             const char* password,
                                             bool remember_password) {
-  if (!signal_connected_ || !peer_) {
+  if (!IdConnectionsAllowed() || !signal_connected_ || !peer_) {
     return -1;
   }
 
@@ -320,7 +484,8 @@ int GuiRuntime::RequestSingleDevicePresence(const std::string& remote_id,
 }
 
 bool GuiRuntime::CanRegisterDevice() {
-  if (signal_connected_ || !peer_ || !config_center_->IsSelfHosted()) return false;
+  if (!IdConnectionsAllowed() || signal_connected_ || !peer_ ||
+      !config_center_->IsSelfHosted()) return false;
   {
     std::lock_guard lock(password_change_mutex_);
     if (password_change_pending_ || credential_recovery_in_progress_) return false;
@@ -332,7 +497,28 @@ bool GuiRuntime::CanRegisterDevice() {
   return peer_events_ && peer_events_->Login().IdentityRejected();
 }
 
+void GuiRuntime::TickSignalReconnect() {
+  const auto status = signal_status_.load();
+  // MiniRTC owns transport backoff (including server retry_after and TLS
+  // failures). A stalled setup or login can remain offline with no retry queued.
+  if (managed_host_frontend_ || !peer_ || !IdConnectionsAllowed() ||
+      status == MiniRtcSignalConnected || status == MiniRtcSignalReconnecting ||
+      status == MiniRtcSignalServerRestarting ||
+      status == MiniRtcSignalTlsCertError || peer_events_->Login().IdentityRejected()) {
+    signal_retry_at_ = {};
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (signal_retry_at_ == std::chrono::steady_clock::time_point{}) {
+    signal_retry_at_ = now + kSignalRetryInterval;
+  } else if (now >= signal_retry_at_) {
+    LOG_INFO("Signaling still offline after two minutes; retrying connection");
+    ForceSignalReconnect();
+  }
+}
+
 int GuiRuntime::ForceSignalReconnect(bool register_device) {
+  if (!IdConnectionsAllowed()) return -1;
   if (!peer_) {
     LOG_WARN("Signal reconnect requested with no connection peer");
     return -1;
@@ -361,6 +547,7 @@ int GuiRuntime::ForceSignalReconnect(bool register_device) {
   }
 #endif
   if (register_device && !peer_events_->Login().RequestRegistration()) return -1;
+  signal_retry_at_ = {};
   const int result = PeerReconnectSignal(peer_);
   if (register_device && result != 0) peer_events_->Login().CancelRegistration();
   return result;
@@ -368,19 +555,22 @@ int GuiRuntime::ForceSignalReconnect(bool register_device) {
 
 void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
   if (!props) return;
-#ifdef __APPLE__
-  StopControllerMicrophone(*props);
-#endif
+  if (microphone_target_ == props) StopMicrophone();
   if (props->lan_session_ && !props->lan_session_->closing) {
     if (lan_) lan_->Close(props->lan_session_);
     return;
   }
   if (props->closing_.exchange(true)) return;
+  if (props->join_attempt_) {
+    MiniRtcCancelTrackedJoin(props->peer_, props->join_attempt_);
+    props->polling_join_ = false;
+  }
   MuteRemoteAudio(props);
   if (props->peer_events_) {
     props->peer_events_->StopAccepting();
     transfers_.Cancel(props->peer_events_.get());
   }
+  transfers_.ArchiveSession(props);
   props->connection_established_ = false;
   props->streaming_ = false;
   props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionClosed);
@@ -428,15 +618,14 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
     platform = props->recent_platform_;
   }
   const auto queued_at = std::chrono::steady_clock::now();
+  const auto peer_closed = peer && !props->lan_session_
+      ? QueueIdPeerClose(peer, props->peer_events_, props->remote_id_)
+      : std::shared_future<void>{};
   session_cleanup_tasks_[props->remote_id_] = session_cleanup_queue_.PostTask(
-      [props, peer, frame_snapshot, video_width, video_height, platform,
+      [props, peer_closed, frame_snapshot, video_width, video_height, platform,
        thumbnail = props->history_store_, queued_at]() mutable {
-        if (props->peer_events_) props->peer_events_->Deactivate();
-        if (peer && !props->lan_session_) {
-          LOG_INFO("Background leave connection");
-          MiniRtcLeaveConnection(peer, props->remote_id_.c_str());
-          MiniRtcDestroyPeer(&peer);
-        }
+        if (peer_closed.valid()) peer_closed.get();
+        else if (props->peer_events_) props->peer_events_->Deactivate();
         if (thumbnail && props->was_connected_) {
           const char* nv12 = frame_snapshot && !frame_snapshot->empty()
               ? reinterpret_cast<const char*>(frame_snapshot->data()) : nullptr;
@@ -451,7 +640,8 @@ void GuiRuntime::CloseRemoteSession(std::shared_ptr<RemoteSession> props) {
                   nv12, video_width, video_height, record_id,
                   props->remote_host_name_,
                   props->remember_password_ ? props->remote_password_ : "",
-                  platform, direct ? &target : nullptr, props->history_generation_) != 0) {
+                  platform, direct ? &target : nullptr, props->history_generation_,
+                  props->history_password_revision_, props->used_temporary_password_) != 0) {
             LOG_ERROR("Failed to save recent connection");
           }
         }
@@ -485,6 +675,7 @@ void GuiRuntime::CloseServerController(const std::string& remote_id) {
 }
 
 void GuiRuntime::CloseConnectionPeer() {
+  signal_retry_at_ = {};
   if (!peer_) {
     announcements_.Reset();
     return;
@@ -525,20 +716,14 @@ void GuiRuntime::CloseConnectionPeer() {
   }
   // The same serial queue also owns outstanding controller disconnects, so
   // these finish before the shared peer is destroyed.
-  connection_peer_cleanup_ = session_cleanup_queue_.PostTask(
-      [peer, handler = peer_events_, id = std::string(client_id_)]() mutable {
-        handler->Deactivate();
-        LOG_INFO("Background connection peer cleanup");
-        if (!IsLocalPeer(peer)) MiniRtcLeaveConnection(peer, id.c_str());
-        UnbindLocalPeer(peer);
-        MiniRtcDestroyPeer(&peer);
-      });
+  connection_peer_cleanup_ = QueueIdPeerClose(peer, peer_events_, client_id_);
 }
 
 void GuiRuntime::CloseAllRemoteSessions() {
   CloseConnectionPeer();
   is_client_mode_ = false;
   pending_reconnects_.clear();
+  reconnect_errors_.clear();
   std::vector<std::shared_ptr<RemoteSession>> sessions;
   {
     std::shared_lock lock(remote_sessions_mutex_);
@@ -553,7 +738,8 @@ void GuiRuntime::CloseAllRemoteSessions() {
 
 void GuiRuntime::HandleSessionCleanup() {
   transfers_.Poll();
-  auto completed = [](std::future<void>& task) {
+  PollIdPeerCloses();
+  auto completed = [](auto& task) {
     if (!task.valid() || task.wait_for(std::chrono::seconds(0)) !=
                              std::future_status::ready) return false;
     try {
@@ -561,6 +747,7 @@ void GuiRuntime::HandleSessionCleanup() {
     } catch (const std::exception& error) {
       LOG_ERROR("Connection cleanup failed: {}", error.what());
     }
+    task = {};
     return true;
   };
   completed(connection_peer_cleanup_);
@@ -569,28 +756,40 @@ void GuiRuntime::HandleSessionCleanup() {
     if (completed(it->second)) it = controller_cleanup_tasks_.erase(it);
     else ++it;
   }
-  std::vector<std::pair<std::string, PendingReconnect>> reconnects;
-  for (auto it = session_cleanup_tasks_.begin();
-       it != session_cleanup_tasks_.end();) {
-    if (it->second.wait_for(std::chrono::seconds(0)) !=
-        std::future_status::ready) {
+  for (auto it = session_cleanup_tasks_.begin(); it != session_cleanup_tasks_.end();) {
+    if (it->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
       ++it;
       continue;
     }
     try {
       it->second.get();
     } catch (const std::exception& error) {
-      LOG_ERROR("Session cleanup failed");
-      LOG_DEBUG("Session cleanup failed for [{}]: {}", it->first, error.what());
-    }
-    if (auto pending = pending_reconnects_.find(it->first);
-        pending != pending_reconnects_.end()) {
-      reconnects.emplace_back(pending->first, std::move(pending->second));
-      pending_reconnects_.erase(pending);
+      LOG_ERROR("Session cleanup failed: {}", error.what());
+      if (pending_reconnects_.count(it->first))
+        reconnect_errors_[it->first] = "上一次连接清理失败，请稍后重试。";
     }
     it = session_cleanup_tasks_.erase(it);
     reload_recent_connections_ = true;
     recent_connection_image_save_time_ = 0;
+  }
+  std::vector<std::pair<std::string, PendingReconnect>> reconnects;
+  const auto now = std::chrono::steady_clock::now();
+  for (auto it = pending_reconnects_.begin(); it != pending_reconnects_.end();) {
+    const auto& id = it->first;
+    const auto* close = FindIdPeerClose(id);
+    if (close && !close->completion.valid())
+      reconnect_errors_[id] = "上一次连接清理失败，请稍后重试。";
+    if (!reconnect_errors_.count(id)) {
+      if (now >= it->second.deadline)
+        reconnect_errors_[id] = "上一次连接仍在清理，请稍后重试。";
+      else if (close || session_cleanup_tasks_.count(id)) {
+        ++it;
+        continue;
+      } else {
+        reconnects.emplace_back(id, std::move(it->second));
+      }
+    }
+    it = pending_reconnects_.erase(it);
   }
   for (const auto& [id, request] : reconnects) {
     ConnectTo(id, request.password.c_str(), request.remember_password, false,
@@ -600,7 +799,8 @@ void GuiRuntime::HandleSessionCleanup() {
 
 void GuiRuntime::WaitForSessionCleanup() {
   pending_reconnects_.clear();
-  auto drain = [](std::future<void>& task) {
+  reconnect_errors_.clear();
+  auto drain = [](auto& task) {
     if (!task.valid()) return;
     try {
       task.get();
@@ -609,6 +809,10 @@ void GuiRuntime::WaitForSessionCleanup() {
     }
   };
   drain(connection_peer_cleanup_);
+  connection_peer_cleanup_ = {};
+  for (auto& close : id_peer_closes_)
+    if (close.completion.valid()) close.completion.wait();
+  PollIdPeerCloses();
   for (auto& [id, task] : controller_cleanup_tasks_) drain(task);
   controller_cleanup_tasks_.clear();
   for (auto& [id, task] : session_cleanup_tasks_) {
@@ -650,6 +854,7 @@ void GuiRuntime::ResetRemoteSessionResources(
   {
     std::lock_guard<std::mutex> lock(props->remote_cursor_state_mutex_);
     props->remote_cursor_state_ = {};
+    props->cursor_images_.Clear();
     props->remote_cursor_state_received_ = false;
     props->cursor_presentation_ = {};
   }
@@ -676,6 +881,7 @@ std::shared_ptr<GuiRuntime::RemoteSession> GuiRuntime::FindRemoteSession(
 int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
                           bool remember_password, bool bypass_presence_check,
                           bool background) {
+  if (!IdConnectionsAllowed()) return -1;
   // Do not recreate a failed peer or send another probe during a server cooldown.
   if (const auto current = FindRemoteSession(remote_id);
       current && current->connection_auth_.Get().retry_after > 0) {
@@ -684,9 +890,21 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     current->rejoin_ = false;
     return 0;
   }
-  if (session_cleanup_tasks_.count(remote_id)) {
-    pending_reconnects_[remote_id] = {password ? password : "",
-                                      remember_password, background};
+  // A failed peer teardown is retained even after its session cleanup future is consumed.
+  auto* close = FindIdPeerClose(remote_id);
+  if (!pending_reconnects_.count(remote_id)) {
+    reconnect_errors_.erase(remote_id);
+    if (close && !close->completion.valid())
+      close->completion = session_cleanup_queue_.PostTask(close->destroy).share();
+  }
+  if (close || session_cleanup_tasks_.count(remote_id) || pending_reconnects_.count(remote_id)) {
+    pending_reconnects_.try_emplace(remote_id, PendingReconnect{
+        password ? password : "", remember_password, background});
+    if (!background) {
+      pending_reconnects_.at(remote_id).background = false;
+      connection_dialog_target_ = remote_id;
+      show_connection_status_window_ = true;
+    }
     LOG_INFO("Reconnect queued until previous peer is destroyed");
     return 0;
   }
@@ -735,7 +953,10 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     if (exists && !stale->closing_.load() &&
         !stale->connection_established_) {
       const auto status = stale->connection_status_.load();
-      if (status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+      const bool rejected = stale->join_attempt_ &&
+          MiniRtcPollTrackedJoin(stale->peer_, stale->join_attempt_) == MiniRtcJoinProgress::Rejected;
+      if (rejected || status == MiniRtcConnectionStatus::MiniRtcConnectionDisconnected ||
+          status == MiniRtcConnectionProxyRelayUnavailable ||
           status == MiniRtcConnectionStatus::MiniRtcConnectionFailed ||
           status == MiniRtcConnectionStatus::MiniRtcConnectionClosed) {
         // The recreated session starts with an empty password; callers that
@@ -764,11 +985,14 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         auto props = remote_sessions_[remote_id];
         props->history_store_ = thumbnail_;
         props->history_generation_ = thumbnail_->RecordGeneration(remote_id);
+        props->history_password_revision_ = thumbnail_->PasswordRevision(remote_id);
         props->local_id_ = "C-" + std::string(client_id_);
         props->remote_id_ = remote_id;
         props->device_preference_key_ = nlohmann::json::array({"signal",
             config_center_->GetSignalServerHost(), config_center_->GetSignalServerPort(),
             remote_id}).dump();
+        props->clipboard_sync_enabled_ =
+            config_center_->IsDeviceClipboardSyncEnabled(props->device_preference_key_);
         props->wall_managed_ = background;
         props->stream_window_open_ = !background;
         props->control_mouse_ = !background;
@@ -778,24 +1002,28 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
         props->params_.user_id = props->local_id_.c_str();
         props->params_.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
         props->peer_events_ = std::make_shared<PeerEventHandler>(*this);
+        props->peer_events_->BindIdViewer(remote_id);
         props->params_.user_data = props->peer_events_.get();
-        props->peer_ = MiniRtcCreatePeerWithVideoCodec(
-            &props->params_, dll_log_path_.c_str(), preferred_video_codec_);
+        props->peer_ = config_center_->CreateIdPeer(&props->params_, dll_log_path_.c_str(), preferred_video_codec_);
 
         props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
         if (!background) show_connection_status_window_ = true;
 
         if (!props->peer_) {
+          props->join_error_ = "对等连接失败";
+          props->connection_status_ = MiniRtcConnectionFailed;
           LOG_INFO("Create peer instance failed");
           return -1;
         }
 
-        MiniRtcAddAudioStream(props->peer_, props->audio_label_.c_str());
-#ifdef __APPLE__
-        MiniRtcAddAudioStream(props->peer_, kMicAudioStream);
-#endif
+        MiniRtcSetDiagnosticDirectory(props->peer_, DiagnosticDirectory().c_str());
+        MiniRtcAddAudioStreamWithContentType(
+            props->peer_, props->audio_label_.c_str(),
+            MiniRtcAudioContentType::SystemAudio);
+        MiniRtcAddAudioStream(props->peer_, kMicrophoneStream);
         MiniRtcAddDataStream(props->peer_, props->data_label_.c_str(), false);
         MiniRtcAddDataStream(props->peer_, props->mouse_label_.c_str(), true);
+        MiniRtcAddDataStream(props->peer_, kCursorImageStream, true);
         MiniRtcAddDataStream(props->peer_, props->keyboard_label_.c_str(), true);
         MiniRtcAddDataStream(props->peer_, props->control_data_label_.c_str(), true);
         MiniRtcAddDataStream(props->peer_, props->file_label_.c_str(), true);
@@ -818,7 +1046,6 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
     }
   }
 
-  int ret = -1;
   auto props = FindRemoteSession(remote_id);
   if (!props || props->closing_) return -1;
   if (background) {
@@ -831,6 +1058,7 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
   if (!props->connection_established_) {
     if (!background) show_connection_status_window_ = true;
 
+    if (props->join_attempt_) return 0;  // A duplicate click shares the original deadline.
     props->remember_password_ = remember_password;
     if (password && *password &&
         strcmp(password, props->remote_password_) != 0) {
@@ -845,15 +1073,19 @@ int GuiRuntime::ConnectTo(const std::string& remote_id, const char* password,
       return 0;
     }
     props->connection_status_.store(MiniRtcConnectionStatus::MiniRtcConnectionConnecting);
-    std::string remote_id_with_pwd = remote_id + "@" + props->remote_password_;
+    const auto code = TemporaryPassword::Normalize(props->remote_password_);
+    props->used_temporary_password_ = !code.empty();
+    if (props->used_temporary_password_) props->remember_password_ = false;
+    std::string remote_id_with_pwd = remote_id + "@" +
+        (code.empty() ? std::string(props->remote_password_) : "invite:" + code);
     if (props->peer_) {
-      ret = MiniRtcJoinConnection(props->peer_, remote_id_with_pwd.c_str());
-      if (0 == ret) {
-        props->rejoin_ = false;
-      } else {
-        props->rejoin_ = true;
-        need_to_rejoin_ = true;
-      }
+      static std::atomic<uint64_t> next_attempt{1};
+      props->join_attempt_ = next_attempt.fetch_add(1, std::memory_order_relaxed);
+      props->join_started_ = std::chrono::steady_clock::now();
+      props->polling_join_ = true;
+      props->rejoin_ = false;
+      MiniRtcStartTrackedJoin(props->peer_, remote_id_with_pwd.c_str(), props->join_attempt_, 30000);
+      PollIdJoin(props);
     }
   }
 

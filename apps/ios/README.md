@@ -18,7 +18,9 @@ remain available. The native archive excludes GUPnP and its HTTP/XML dependencie
 
 Open **Game mode** in the floating session menu. The stick defaults to WASD and supports diagonals. Action buttons can bind to keyboard keys or mouse buttons and default to LMB, RMB, Space and R. On a Windows, macOS or Linux host advertising relative mouse input, swipe open space to turn or drag while holding LMB or RMB to turn as you fire or aim. Older hosts and HarmonyOS PCs can also use the stick and action buttons. Mouse buttons then click at the controller’s current pointer position.
 
-Tap the gear, then tap a button or the stick to select it. A yellow outline and percentage mark the selection. Drag it to move it, or pinch with two fingers to resize from 50% to 300%. Lift either finger to save. Tap the selected control again to change its bindings, enter a precise size or remove an action button. Each profile remembers the size of each control. Use **+** to add keyboard or mouse buttons. The **Layout profiles** menu lets you duplicate, name and switch profiles. The device saves up to 12 profiles with up to 12 action buttons each.
+On a host that supports touch input, tap a waypoint outside the controls in **Game mode**, even while holding the stick. Swipe open space to turn. To drag the map or pinch to zoom, also turn on **Native touch**. The game then handles gestures outside the controls, and you can drag LMB or RMB to turn on hosts with relative mouse input.
+
+In the floating menu, tap **Edit game controls** next to **Exit game mode**. Tap a button or the stick to select it. A yellow outline and percentage mark the selection. Drag it to move it, or pinch with two fingers to resize from 50% to 300%. Lift either finger to save. Tap the selected control again to change its bindings, enter a precise size or remove an action button. Each profile remembers the size of each control. Use **+** to add keyboard or mouse buttons. Tap the checkmark to finish editing and resume play. The **Layout profiles** menu lets you duplicate, name and switch profiles. The device saves up to 12 profiles with up to 12 action buttons each.
 
 ## Trusted device authentication
 
@@ -44,8 +46,10 @@ PiP/background transitions preserve the session state; disconnecting clears it.
 ## Background connection and Picture in Picture
 
 An established remote desktop session supports native Picture in Picture (PiP).
-After the first video frame appears, switching to another app automatically
-starts PiP when the device and system settings allow it. The PiP window shows
+**Settings → Enter Picture in Picture when switching apps** is enabled by default.
+With this setting enabled, switching apps after the first video frame can start
+PiP on devices that allow it. Turn the setting off to hide the remote screen
+when returning to the Home Screen or opening another app. The PiP window shows
 the live remote desktop; restoring the app returns to the existing session and
 requests a fresh key frame. Remote mouse buttons are released when the app loses focus.
 
@@ -62,6 +66,14 @@ device, losing the network, or force-quitting can suspend or interrupt the
 session. iOS does not provide an unrestricted background socket keepalive.
 The connection is not deliberately closed on background entry, but continuous
 connectivity cannot be promised outside the supported playback modes.
+
+When the app returns from the background with a network route, it wakes a
+pending signaling retry or checks the open WebSocket with a ping. A matching
+pong preserves the connection. If the probe receives no reply within three
+seconds, the app retries signaling immediately. Establishing the new connection
+and logging in take additional time. Server-requested delays and certificate
+error backoff still apply. If the device is offline on return, the check runs
+when a route becomes available.
 
 On a physical iPhone/iPad, verify automatic PiP when switching apps with remote
 audio both enabled and muted, continuously changing remote frames while another
@@ -213,17 +225,21 @@ publishing a version-tag release.
 The workflow builds with the minimum supported Xmake version (3.1.1) and retains
 the pinned Xcode/SDK, dependency cache, native input validation, unsigned arm64
 Release build, and app-bundle verification. Unit tests run locally as needed.
-It uploads
-`crossdesk-ios-arm64-unsigned-v<version>-<date>.zip`,
-including the app, source metadata, third-party source catalog, rights notice
-and any generated dSYM. For combined `v*` releases, the ZIP uses the same version,
+
+- `crossdesk-ios-arm64-unsigned-v<version>-<date>.ipa` contains the verified app
+  in `Payload/CrossDeskMobile.app`. Sign it with your own development identity
+  and a provisioning profile for your device before installing it.
+- `crossdesk-ios-arm64-unsigned-v<version>-<date>.zip` contains the same app,
+  source metadata, third-party source catalog, rights notice and debug symbols.
+
+For combined `v*` releases, both files use the same version,
 date and optional hotfix suffix as the desktop packages, and the app's
 `MARKETING_VERSION` is set to the tag's numeric version during the build.
 Branch builds and independent `ios-v*` releases use the iOS target's
 `MARKETING_VERSION`. Dated tags provide the build date; otherwise the date uses
 the Asia/Shanghai timezone.
-The main workflow collects this same ZIP for GitHub Releases and the download
-server. Standalone `Build iOS` runs only upload the build artifact.
+The main workflow publishes both files to GitHub Releases and uploads the ZIP
+to the download server. Standalone `Build iOS` runs upload the build artifact.
 
 For an independent release, use the
 [`Release Mobile`](../../.github/workflows/release-mobile.yml) workflow. Desktop,
@@ -238,9 +254,9 @@ git tag ios-v1.7.6-20261112
 git push origin ios-v1.7.6-20261112
 ```
 
-The tag starts only the iOS build and publishes its unsigned ZIP to a dedicated
-GitHub Release and the existing download server. The tag version must match the
-iOS target, and its date must be valid. To retry a release, run `Release Mobile`
+The tag starts the iOS build, publishes the IPA and ZIP to a dedicated
+GitHub Release and uploads the ZIP to the download server. The tag version must
+match the iOS target, and its date must be valid. To retry a release, run `Release Mobile`
 manually and enter the existing tag in `source_tag`; it builds that tag's source
 even when the workflow is dispatched from a different branch. Source metadata
 records the iOS tag and exact application/MiniRTC commits.
@@ -277,13 +293,11 @@ portrait home screen and two-column recent-connection grid.
 On iPhone, connecting hides the status bar and lets the Home indicator fade.
 Leaving the session restores the system bars.
 
-On iPhone, Settings → Screen orientation (屏幕方向) → Lock landscape after connecting
-(连接建立后锁定横屏) is disabled by default and saved locally. When enabled, the session
-enters and stays in landscape; when disabled, it follows the device orientation.
-Leaving the session restores portrait, and returning to a background session keeps
-that session's orientation setting. The physical-device monitoring that released
-the initial landscape hold has been removed. iPad orientation and multitasking
-are unaffected.
+On iPhone, **Auto-rotate screen** follows the phone’s orientation by default.
+Turn it off to keep the session in landscape. Change it from the session control
+menu or from Settings → Session settings → Screen orientation. Both use the
+selected device’s preferences when enabled and the global defaults otherwise.
+Leaving a session restores portrait. iPad keeps its system orientation.
 
 ## External keyboard and mouse
 
@@ -292,6 +306,12 @@ releases and shortcuts go to the remote computer. Open the system keyboard panel
 to use the iPad or iPhone input method for text composition.
 The mouse or trackpad targets the point under the iPad pointer in either touch
 mode. It supports left, right and middle button drags and scrolling on both axes. Losing focus releases held inputs.
+
+The touch pointer and virtual mouse both follow the desktop’s reported cursor shape,
+including text, pointing hand and resize cursors. When the cursor is already in the
+video, iOS hides the local overlay. The on-screen arrow is about 15 points tall at any desktop resolution or pinch zoom.
+Custom cursors are sized by their visible pixels, with the click hotspot scaled
+with the artwork. The standard shape appears until the bitmap is available.
 
 ## System keyboard and remote text
 
@@ -329,8 +349,8 @@ fixed keycap size limits or extra spacing around individual rows. The second
 page uses two function-key rows in portrait and one in landscape.
 The two bottom rows keep their height and position when changing pages.
 Shift and Backspace also keep the same width at the ends of the penultimate
-row; its middle keys fill the remaining width. Ctrl, Win, Alt, Space and Return
-share the last row. Only the upper rows redistribute the remaining height.
+row. Its middle keys fill the remaining width. On Windows hosts, tap Win in
+the last row to open Start, or tap Win+ and then a letter to send a chord. Only the upper rows redistribute the remaining height.
 Computer-key taps, page changes and keyboard controls use a light impact haptic
 at a fixed intensity of 1.0 alongside the existing pressed-key highlight.
 The public feedback API lets the system decide whether haptics are enabled;
@@ -546,28 +566,38 @@ outside the image, in either pointer mode. A pinch also follows the fingers'
 midpoint movement when it starts in a margin. Held virtual mouse buttons still
 prevent viewport gestures.
 
-When zoomed in, moving the relative mouse toward any screen edge pans the video
-to keep the cursor visible. Moving into a corner pans both axes. The same
-behavior applies when dragging a held virtual mouse button. At 1×, continuing
-outward at the top or bottom of the image still pans it vertically.
-With the keyboard open, move the cursor toward the top of the keyboard toolbar
-to bring the desktop underneath it into view. This works at any zoom level,
-including while dragging with a virtual mouse button held.
+When zoomed in, moving the pointer toward a screen edge pans the video in
+relative and absolute modes, including with an external mouse or a held virtual
+mouse button. At 1×, the video stays in place as the pointer moves, including
+at the edges. Two-finger swipes scroll the remote app at any zoom level.
+Drag with three fingers to pan manually while controlling a device.
+In automatic pan mode, opening the keyboard reveals the last clicked or tapped
+desktop point if the keyboard covers it. Pinching while the keyboard is open
+keeps the gesture under the fingers, then reveals the input row again at the
+new zoom level. Closing the keyboard removes this temporary lift from the
+zoomed view. A manual pan keeps the chosen position.
+When zoomed in with the keyboard open, move the cursor toward the top of the
+keyboard toolbar to bring the desktop underneath it into view. This also works
+while dragging with a virtual mouse button held.
 Panning stops with the pointer movement and retains its position after release.
-At the vertical limit, the visible image occupies at least 20% of the viewport
-height regardless of zoom. If the entire image is shorter than that, its full
-height remains visible. The bounds account for letterboxing. Pinching back to
-1× or switching displays restores the centered view.
+Each axis pans only to reveal content beyond that screen edge. Once the image
+edge reaches the screen edge, movement stops on that axis. An axis that already
+fits keeps its existing margins. Pinching back to 1× or switching displays
+restores the centered view.
 
 ## Touch controls and device validation
 
-The 140 × 68 pt virtual mouse appears in the lower-right corner when the first
-remote frame arrives. Drag its top strip to aim the arrow at its upper-left
-corner. Tapping the remote view or pressing the left button clicks at the arrow
-tip. The right button right-clicks there. At the screen edges the video pans
-to keep the buttons within reach.
-Use **收起鼠标** in the floating menu to hide the bar. Opening it again in the
-same session restores its position. The bar overlays
+By default, the 140 × 68 pt virtual mouse appears in the lower-right corner when the first
+remote frame arrives. Drag its top strip to reposition the panel. Enable **Virtual mouse buttons follow the pointer**
+in Mouse control to move the pointer and panel together when dragging the strip. In relative mode, tapping the remote view clicks at the arrow tip.
+A two-finger tap right-clicks at the current pointer in relative mode, or at the
+center of the tap in absolute mode. In absolute mode, a one-finger tap clicks at the touched location.
+Hold one finger still and lift to right-click there. To drag, hold and then move the finger before lifting. The virtual
+left button always clicks at the arrow tip. The right button right-clicks there. With button following and automatic panning enabled,
+the zoomed-in desktop pans at the screen edges to keep the buttons within reach.
+Settings and the floating menu share the virtual mouse visibility preference.
+The app remembers your choice across connections and restarts. Showing the bar
+again in the same session restores its position. The bar overlays
 the video without resizing it and avoids the computer keyboard. Hold either mouse
 button and drag the same finger, including beyond the key bounds, to drag at the
 remote cursor; lifting the finger releases that button. Moving another finger on
@@ -609,13 +639,15 @@ a data-channel problem:
    from the desktop. Progress is ACK-driven. Received files are stored in the
    app's `Documents/Received` directory and can be exported with the share
    button beside the transfer status or Finder's Files tab.
-6. **Ctrl+Alt+Del:** the floating menu sends the existing Windows service
-   command when the remote advertises an available system service. Other hosts
-   display a service requirement hint. Clipboard, control and transfer feedback
-   are shown separately and cleared when the session ends.
+6. **Ctrl+Alt+Del:** when connected to Windows, open the remote keyboard and
+   select **More → System → Security options**. This sends the command when the
+   remote Windows service is available. If the service is unavailable, the
+   keyboard displays a hint. Clipboard, control and transfer feedback are shown
+   separately and cleared when the session ends.
 
 Network status samples and caches displayed measurements once per second while
-the panel is open; video-frame redraws reuse that snapshot. Traffic and connection RTT
+the panel is open. Incoming frames of the same size update only the video view.
+Traffic and connection RTT
 expire after three seconds without a valid report; RTT uses the desktop's
 0.25-weight smoothing. FPS counts distinct frames submitted to the native
 display layer during the last second. Video delay averages calibrated capture

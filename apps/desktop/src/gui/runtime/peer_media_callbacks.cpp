@@ -1,11 +1,12 @@
 #include <libyuv.h>
+#include <display_stream_id.h>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <string>
 #include <vector>
 
@@ -50,15 +51,22 @@ void PeerEventHandler::OnReceiveVideoBuffer(
   if (!props) return;
 
   if (props->connection_established_) {
+    const int selected = props->selected_display_.load();
+    const auto source = src_id ? std::string_view(src_id, src_id_size) : std::string_view{};
+    if (!props->display_windows_.Deliver(source, selected, *video_frame)) return;
     const auto timing_now = VideoLatencyFrame::Clock::now();
     // Pair the clocks before preview conversion so its cost is included.
     const auto local_now_us = MiniRtcGetSystemTimeMicros(
         handler->IsDirect() ? handler->DirectPeer() : props->peer_);
     const auto* received_native = GetNativeVideoFrame(video_frame);
-    props->received_video_stats_.Record(
-        received_native ? received_native->width : video_frame->width,
-        received_native ? received_native->height : video_frame->height,
-        timing_now);
+    const auto width = received_native ? received_native->width : video_frame->width;
+    const auto height = received_native ? received_native->height : video_frame->height;
+    if (props->received_display_ != selected && width > 0 && height > 0 &&
+        (received_native || (video_frame->data && video_frame->size)) &&
+        (source == MakeDisplayStreamId(selected) ||
+         (!props->display_windows_.RoutesByDisplay() && !source.starts_with("Display"))))
+      props->received_display_ = selected;
+    props->received_video_stats_.Record(width, height, timing_now);
     // Convert only visible thumbnails, off the UI thread. A session retains
     // one latest RGBA image, not an unbounded queue of frames.
     const int preview_width = props->gallery_preview_width_.load();
@@ -142,9 +150,8 @@ void PeerEventHandler::OnReceiveVideoBuffer(
             native->type == MiniRtcNativeVideoFrameCpuNv12) {
           const size_t frame_size =
               static_cast<size_t>(native->width) * native->height * 3U / 2U;
-          // One decode callback thread per session; keep the buffer across
-          // frames instead of a full-frame allocation per rejected frame.
-          auto& fallback = props->native_cpu_fallback_;
+          // Different display decoders may overlap while switching screens.
+          thread_local std::vector<uint8_t> fallback;
           if (fallback.size() != frame_size) fallback.resize(frame_size);
           if (native->copy_to_nv12(native->owner, fallback.data(),
                                    fallback.size()) == 0) {
@@ -280,25 +287,9 @@ void PeerEventHandler::OnReceiveAudioBuffer(
   auto callback = handler->EnterCallback();
   if (!callback || !handler->DataAllowed()) return;
   GuiRuntime* runtime = &handler->owner_;
-  if (src_id && std::string_view(src_id, src_id_size) == kMicAudioStream) {
-#ifdef __APPLE__
-    const auto id = handler->ConnectionKey(user_id, user_id_size);
-    // MiniRTC gives us bytes, potentially unaligned. Only a full 10 ms frame
-    // from the admitted host-side transport can refresh a microphone lease.
-    std::array<int16_t, 480> pcm;
-    if (!data || size != sizeof(pcm) || runtime->ControllerEvents(id).get() != handler ||
-        !runtime->IsAuthorizedController(id)) return;
-    MicrophoneUpdate update;
-    {
-      std::unique_lock lock(runtime->connection_status_mutex_);
-      const auto connected = runtime->connection_status_.find(id);
-      if (connected == runtime->connection_status_.end() ||
-          connected->second != MiniRtcConnectionStatus::MiniRtcConnectionConnected) return;
-      std::memcpy(pcm.data(), data, size);
-      update = runtime->microphone_.Audio(id, pcm.data(), pcm.size());
-    }
-    runtime->DeliverMicrophoneUpdate(update);
-#endif
+  if (src_id && std::string_view(src_id, src_id_size) == kMicrophoneStream) {
+    runtime->ReceiveMicrophoneAudio(handler->ConnectionKey(user_id, user_id_size),
+                                    handler, data, size);
     return;
   }
   if (runtime->unattended_host_) {
@@ -309,16 +300,7 @@ void PeerEventHandler::OnReceiveAudioBuffer(
   const auto session =
       runtime->FindRemoteSession(handler->ConnectionKey(user_id, user_id_size));
   if (!session || session->closing_ || !session->audio_allowed_.load()) return;
-  runtime->audio_buffer_fresh_ = true;
 
-#ifdef __APPLE__
-  if (session->microphone_playback_) {
-    if (session->microphone_playback_->TryPushPlayback(data, size)) return;
-    // Keep remote sound playing during device rebuild or lease revocation.
-    // The UI clears this session's SDL queue before switching it back to VPIO.
-    session->microphone_playback_ = nullptr;
-  }
-#endif
   runtime->devices_.PushAudio(session->remote_id_, data, size);
 }
 

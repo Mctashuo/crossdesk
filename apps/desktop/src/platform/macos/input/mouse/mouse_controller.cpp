@@ -55,13 +55,12 @@ bool AbsoluteMouseLocation(const Mouse& mouse, const std::vector<DisplayInfo>& d
       std::clamp(static_cast<double>(mouse.x), 0.0, 1.0);
   const double normalized_y =
       std::clamp(static_cast<double>(mouse.y), 0.0, 1.0);
-  // Keep the coordinate continuous until it reaches Core Graphics. This
-  // avoids turning a one-pixel rounding error into a visible offset when the
-  // client zooms the remote image. The upper bound remains just inside the
-  // display because CG display rectangles use an exclusive right/bottom edge.
+  // CGEvent serialization can round the double immediately below max back
+  // onto the adjacent display. Clamp only the last logical point so interior
+  // positions retain their subpixel precision when the client zooms in.
   const double left = CGRectGetMinX(bounds), top = CGRectGetMinY(bounds);
-  const double max_x = std::nextafter(CGRectGetMaxX(bounds), left);
-  const double max_y = std::nextafter(CGRectGetMaxY(bounds), top);
+  const double max_x = std::max(left, CGRectGetMaxX(bounds) - 1.0);
+  const double max_y = std::max(top, CGRectGetMaxY(bounds) - 1.0);
   const double mouse_pos_x = std::clamp(left + normalized_x * bounds.size.width, left, max_x);
   const double mouse_pos_y = std::clamp(top + normalized_y * bounds.size.height, top, max_y);
   point = CGPointMake(mouse_pos_x, mouse_pos_y);
@@ -82,12 +81,17 @@ PlatformMouseController::~PlatformMouseController() {
 }
 
 void PlatformMouseController::PostScrolls(const std::vector<PointScroll>& scrolls) {
+  if (scrolls.empty()) return;
+  const auto source = CreateScrollSource();
+  if (!source) return;
   for (const auto& scroll : scrolls) {
-    const auto event = CreatePointScrollEvent(scroll);
+    const auto event = CreatePointScrollEvent(scroll, source);
     if (!event) continue;
-    PostInjectedPointerEvent(event);
+    if (scroll_location_) CGEventSetLocation(event, *scroll_location_);
+    PostInjectedPointerEvent(event, scroll_modifier_flags_);
     CFRelease(event);
   }
+  CFRelease(source);
 }
 
 void PlatformMouseController::CloseScrollGesture() {
@@ -114,8 +118,11 @@ void PlatformMouseController::WatchScrollGesture() {
   }
 }
 
-int PlatformMouseController::InjectPreciseScroll(const Mouse& mouse) {
+int PlatformMouseController::InjectPreciseScroll(const Mouse& mouse, uint64_t flags,
+                                                 std::optional<CGPoint> location) {
   std::lock_guard lock(scroll_mutex_);
+  scroll_modifier_flags_ = flags;
+  scroll_location_ = location;
   if (mouse.scroll_phase == ScrollPhase::began ||
       mouse.scroll_phase == ScrollPhase::may_begin) {
     scroll_carry_x_ = {};
@@ -162,7 +169,7 @@ unsigned PlatformMouseController::ReleasePressedButtons(unsigned mask) {
     if (!(pressed & bit)) continue;
     const auto event = CGEventCreateMouseEvent(nullptr, types[i], point, buttons[i]);
     if (!event) continue;
-    PostInjectedPointerEvent(event);
+    PostInjectedPointerEvent(event, 0);
     CFRelease(event);
     pressed_buttons_ &= ~bit;
     if (i == 0) { left_dragging_ = false; left_click_tracker_ = {}; }
@@ -210,7 +217,8 @@ int PlatformMouseController::EndClick(ClickTracker& tracker, int x, int y) {
 }
 
 int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
-                                      int display_index) {
+                                             int display_index,
+                                             uint64_t modifier_flags) {
   if (remote_action.type != ControlType::mouse) {
     return 0;
   }
@@ -291,14 +299,21 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       SetClickState(mouse_event, click_state);
       break;
     case MouseFlag::wheel_vertical:
-    case MouseFlag::wheel_horizontal:
-      if (mouse.precise_scroll) return InjectPreciseScroll(mouse);
+    case MouseFlag::wheel_horizontal: {
+      const auto location = remote_action.mouse_display >= 0
+          ? std::optional<CGPoint>(mouse_point) : std::nullopt;
+      if (mouse.precise_scroll) return InjectPreciseScroll(mouse, modifier_flags, location);
       CloseScrollGesture();
-      mouse_event = CreatePixelScrollEvent(
-          mouse.flag == MouseFlag::wheel_vertical ? ScrollWheelAxis::vertical
+      const auto source = CreateScrollSource();
+      if (!source) return -1;
+      const bool vertical = mouse.flag == MouseFlag::wheel_vertical;
+      mouse_event = CreateWheelStepEvent(vertical ? ScrollWheelAxis::vertical
                                                   : ScrollWheelAxis::horizontal,
-          mouse.s);
+                                         mouse.s, source);
+      if (mouse_event && location) CGEventSetLocation(mouse_event, *location);
+      CFRelease(source);
       break;
+    }
     default:
       if (left_dragging_) {
         mouse_type = kCGEventLeftMouseDragged;
@@ -325,7 +340,7 @@ int PlatformMouseController::SendMouseCommand(RemoteAction remote_action,
       CGEventSetIntegerValueField(mouse_event, kCGMouseEventDeltaX, dx);
       CGEventSetIntegerValueField(mouse_event, kCGMouseEventDeltaY, dy);
     }
-    PostInjectedPointerEvent(mouse_event);
+    PostInjectedPointerEvent(mouse_event, modifier_flags);
     CFRelease(mouse_event);
     const int flag = static_cast<int>(remote_action.m.flag);
     if (flag >= 1 && flag <= 6) {

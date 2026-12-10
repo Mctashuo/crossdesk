@@ -1,4 +1,6 @@
 #include "speaker_capturer_wasapi.h"
+#include "local_output_mute.h"
+#include "process_audio_loopback.h"
 
 #include <utility>
 
@@ -14,7 +16,9 @@ namespace crossdesk {
 class SpeakerCapturerWasapi::Impl {
  public:
   ma_device device{};
+  LocalOutputMute output;
   bool initialized = false;
+  ProcessAudioLoopback process_mix;
   speaker_data_cb callback;
 };
 
@@ -25,11 +29,13 @@ SpeakerCapturerWasapi::~SpeakerCapturerWasapi() {
 }
 
 int SpeakerCapturerWasapi::Init(speaker_data_cb cb) {
-  if (impl_->initialized) return 0;
+  if (impl_->initialized || impl_->callback) return 0;
   impl_->callback = std::move(cb);
+  return impl_->callback ? 0 : -1;
+}
+
+int SpeakerCapturerWasapi::InitEndpoint() {
   ma_device_config config = ma_device_config_init(ma_device_type_loopback);
-  config.capture.pDeviceID =
-      nullptr;  // Resolve the current default each attempt.
   config.capture.format = ma_format_s16;
   config.capture.channels = 1;
   config.sampleRate = 48000;
@@ -44,7 +50,6 @@ int SpeakerCapturerWasapi::Init(speaker_data_cb cb) {
   const ma_result result =
       ma_device_init_ex(backends, 1, nullptr, &config, &impl_->device);
   if (result != MA_SUCCESS) {
-    impl_->callback = nullptr;
     LOG_ERROR("Failed to initialize WASAPI loopback device: {}",
               static_cast<int>(result));
     return -1;
@@ -54,12 +59,21 @@ int SpeakerCapturerWasapi::Init(speaker_data_cb cb) {
 }
 
 int SpeakerCapturerWasapi::Start() {
-  if (!impl_->initialized) return -1;
+  if (!impl_->callback) return -1;
   if (IsRunning()) return 0;
+  if (mute_local_output_ && !impl_->output.Start()) return -1;
+  if (!impl_->initialized && impl_->process_mix.Start(impl_->callback)) {
+    LOG_INFO("WASAPI: capturing system playback across output devices");
+    return 0;
+  }
+  LOG_INFO("WASAPI: capturing the default playback device");
+  if (!impl_->initialized && InitEndpoint() != 0) {
+    impl_->output.Stop();
+    return -1;
+  }
   const ma_result result = ma_device_start(&impl_->device);
   if (result != MA_SUCCESS) {
-    LOG_ERROR("Failed to start WASAPI loopback device: {}",
-              static_cast<int>(result));
+    LOG_ERROR("Failed to start WASAPI loopback device: {}", static_cast<int>(result));
     Destroy();
     return -1;
   }
@@ -67,7 +81,9 @@ int SpeakerCapturerWasapi::Start() {
 }
 
 int SpeakerCapturerWasapi::Stop() {
-  if (!impl_->initialized || !IsRunning()) return 0;
+  impl_->process_mix.Stop();
+  impl_->output.Stop();
+  if (!impl_->initialized || !ma_device_is_started(&impl_->device)) return 0;
   const ma_result result = ma_device_stop(&impl_->device);
   if (result != MA_SUCCESS) {
     LOG_WARN("Failed to stop WASAPI loopback device: {}",
@@ -78,6 +94,8 @@ int SpeakerCapturerWasapi::Stop() {
 }
 
 int SpeakerCapturerWasapi::Destroy() {
+  impl_->process_mix.Stop();
+  impl_->output.Stop();
   if (impl_->initialized) {
     // ma_device_uninit also stops and drains the device callback thread.
     ma_device_uninit(&impl_->device);
@@ -88,7 +106,9 @@ int SpeakerCapturerWasapi::Destroy() {
 }
 
 bool SpeakerCapturerWasapi::IsRunning() const {
-  return impl_->initialized && ma_device_is_started(&impl_->device);
+  return (!mute_local_output_ || impl_->output.IsRunning()) &&
+         (impl_->process_mix.IsRunning() ||
+          (impl_->initialized && ma_device_is_started(&impl_->device)));
 }
 int SpeakerCapturerWasapi::Pause() { return Stop(); }
 int SpeakerCapturerWasapi::Resume() { return Start(); }

@@ -3,13 +3,19 @@
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
+#include "muted_audio_tap.h"
 #include "rd_log.h"
 #include "speaker_capturer_macosx.h"
 
@@ -71,8 +77,32 @@ struct AudioCallbackState {
   std::mutex mutex;
   crossdesk::SpeakerCapturer::speaker_data_cb callback;
   std::atomic<bool> running{false};
+  std::vector<int16_t> mono;
   std::atomic<Clock::time_point> last_audio{Clock::time_point{}};
 };
+
+// ScreenCaptureKit supplies mono or stereo PCM. Each AudioBuffer is
+// contiguous, including when the original CMBlockBuffer was fragmented.
+template <typename Sample>
+void DeliverPcm(AudioCallbackState& state, const AudioBuffer* buffers,
+                size_t frames, unsigned channels, bool planar) {
+  const unsigned stride = planar ? 1 : channels;
+  const auto* left = static_cast<const Sample*>(buffers[0].mData);
+  const auto* right = channels == 1 ? left :
+      (planar ? static_cast<const Sample*>(buffers[1].mData) : left + 1);
+  state.mono.resize(frames);
+  for (size_t i = 0; i < frames; ++i) {
+    const auto sum = left[i * stride] + right[i * stride];
+    if constexpr (std::is_same_v<Sample, float>) {
+      const float value = std::clamp(sum * 0.5f, -1.0f, 1.0f);
+      state.mono[i] = std::isfinite(value) ? static_cast<int16_t>(value * 32767.f) : 0;
+    } else {
+      state.mono[i] = static_cast<int16_t>(sum / 2);
+    }
+  }
+  state.callback(reinterpret_cast<unsigned char*>(state.mono.data()),
+                 frames * sizeof(int16_t), "audio");
+}
 }  // namespace
 
 @interface SpeakerCaptureDelegate : NSObject <SCStreamDelegate, SCStreamOutput> {
@@ -103,85 +133,50 @@ struct AudioCallbackState {
   if (!state->callback || !state->running) return;
   state->last_audio.store(Clock::now(), std::memory_order_relaxed);
 
-  CMBlockBufferRef blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer);
-  if (!blockBuffer) {
+  const auto desc = CMSampleBufferGetFormatDescription(sampleBuffer);
+  const auto* format = desc ? CMAudioFormatDescriptionGetStreamBasicDescription(desc) : nullptr;
+  const auto frames = CMSampleBufferGetNumSamples(sampleBuffer);
+  if (!format || frames <= 0 || format->mFormatID != kAudioFormatLinearPCM ||
+      format->mSampleRate != 48000 || (format->mFormatFlags & kAudioFormatFlagIsBigEndian))
     return;
+  const auto channels = format->mChannelsPerFrame;
+  if (channels != 1 && channels != 2) return;
+  const bool planar = format->mFormatFlags & kAudioFormatFlagIsNonInterleaved;
+  const bool floating = format->mFormatFlags & kAudioFormatFlagIsFloat;
+  const size_t sample_size = floating ? sizeof(float) : sizeof(int16_t);
+  if ((!floating && !(format->mFormatFlags & kAudioFormatFlagIsSignedInteger)) ||
+      format->mBitsPerChannel != sample_size * 8 ||
+      format->mBytesPerFrame != sample_size * (planar ? 1 : channels)) return;
+
+  struct {
+    UInt32 count;
+    AudioBuffer buffers[2];
+  } audio{};
+  const unsigned planes = planar ? channels : 1;
+  const size_t list_size = offsetof(AudioBufferList, mBuffers) + planes * sizeof(AudioBuffer);
+  CMBlockBufferRef retained = nullptr;
+  if (CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+          sampleBuffer, nullptr, reinterpret_cast<AudioBufferList*>(&audio), list_size,
+          nullptr, nullptr, kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+          &retained) != noErr) return;
+
+  bool valid = audio.count == planes;
+  for (unsigned i = 0; valid && i < planes; ++i) {
+    const auto& buffer = audio.buffers[i];
+    valid = buffer.mData && buffer.mNumberChannels == (planar ? 1 : channels) &&
+            static_cast<size_t>(frames) <= buffer.mDataByteSize / format->mBytesPerFrame;
   }
-
-  size_t length = CMBlockBufferGetDataLength(blockBuffer);
-  char* dataPtr = NULL;
-  OSStatus dataStatus = CMBlockBufferGetDataPointer(blockBuffer, 0, NULL, NULL, &dataPtr);
-  if (dataStatus != noErr || dataPtr == nullptr || length == 0) {
-    return;
-  }
-
-  CMAudioFormatDescriptionRef formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer);
-  if (!formatDesc) {
-    return;
-  }
-
-  const AudioStreamBasicDescription* asbd =
-      CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc);
-  if (!asbd || asbd->mChannelsPerFrame == 0) {
-    return;
-  }
-
-  if (state->callback) {
-    std::vector<short> out_pcm16;
-    if (asbd->mFormatFlags & kAudioFormatFlagIsFloat) {
-      int channels = asbd->mChannelsPerFrame;
-      int samples = (int)(length / sizeof(float));
-      float* floatData = (float*)dataPtr;
-      std::vector<short> pcm16(samples);
-      for (int i = 0; i < samples; ++i) {
-        float v = floatData[i];
-        if (v > 1.0f) v = 1.0f;
-        if (v < -1.0f) v = -1.0f;
-        pcm16[i] = (short)(v * 32767.0f);
-      }
-
-      if (channels > 1) {
-        int mono_samples = samples / channels;
-        out_pcm16.resize(mono_samples);
-        for (int i = 0; i < mono_samples; ++i) {
-          int sum = 0;
-          for (int c = 0; c < channels; ++c) {
-            sum += pcm16[i * channels + c];
-          }
-          out_pcm16[i] = sum / channels;
-        }
-      } else {
-        out_pcm16 = std::move(pcm16);
-      }
-    } else if (asbd->mBitsPerChannel == 16) {
-      int channels = asbd->mChannelsPerFrame;
-      int samples = (int)(length / 2);
-      short* src = (short*)dataPtr;
-      if (channels > 1) {
-        int mono_samples = samples / channels;
-        out_pcm16.resize(mono_samples);
-        for (int i = 0; i < mono_samples; ++i) {
-          int sum = 0;
-          for (int c = 0; c < channels; ++c) {
-            sum += src[i * channels + c];
-          }
-          out_pcm16[i] = sum / channels;
-        }
-      } else {
-        out_pcm16.assign(src, src + samples);
-      }
-    }
-
-    size_t frame_bytes = 960;  // 480 * 2
-    size_t total_bytes = out_pcm16.size() * sizeof(short);
-    unsigned char* p = (unsigned char*)out_pcm16.data();
-    for (size_t offset = 0; offset + frame_bytes <= total_bytes; offset += frame_bytes) {
-      if (!state->callback) {
-        return;
-      }
-      state->callback(p + offset, frame_bytes, "audio");
+  if (valid) {
+    if (floating) {
+      DeliverPcm<float>(*state, audio.buffers, frames, channels, planar);
+    } else if (channels == 1) {
+      state->callback(static_cast<unsigned char*>(audio.buffers[0].mData),
+                      frames * sizeof(int16_t), "audio");
+    } else {
+      DeliverPcm<int16_t>(*state, audio.buffers, frames, channels, planar);
     }
   }
+  CFRelease(retained);
 }
 @end
 
@@ -189,6 +184,7 @@ namespace crossdesk {
 class SpeakerCapturerMacosx::Impl {
  public:
   speaker_data_cb callback;
+  MutedAudioTap muted_tap;
   SCStream* stream = nil;
   SpeakerCaptureDelegate* delegate = nil;
   dispatch_queue_t queue = nil;
@@ -215,6 +211,27 @@ int SpeakerCapturerMacosx::Start() {
     if (IsRunning()) return 0;
     if (Stop() != 0) return -1;
 
+    impl_->state = std::make_shared<AudioCallbackState>();
+    impl_->state->callback = impl_->callback;
+    const auto state = impl_->state;
+    state->running = true;
+    impl_->restart_listener = ^(UInt32, const AudioObjectPropertyAddress*) {
+      if (state->running.exchange(false))
+        LOG_WARN("Core Audio service restarted during system audio capture");
+    };
+    const OSStatus status = AudioObjectAddPropertyListenerBlock(
+        kAudioObjectSystemObject, &kServiceRestarted, impl_->queue, impl_->restart_listener);
+    if (status != noErr) {
+      LOG_WARN("Could not observe Core Audio service restarts: {}", status);
+      impl_->restart_listener = nil;
+    }
+
+    if (mute_local_output_) {
+      if (impl_->muted_tap.Start(impl_->callback) && state->running) return 0;
+      Stop();
+      return -1;
+    }
+
     // A cached SCDisplay becomes invalid after hotplug, sleep or a display
     // reconfiguration. Obtain a fresh snapshot on every start/reconnection.
     auto content_reply = std::make_shared<CaptureReply<ContentReply>>();
@@ -225,11 +242,13 @@ int SpeakerCapturerMacosx::Start() {
     ContentReply content;
     if (!content_reply->Wait(content)) {
       LOG_ERROR("Timed out refreshing system audio capture displays");
+      Stop();
       return -1;
     }
     if (content.error || !content.content) {
       LOG_ERROR("Failed to refresh system audio capture displays: {}",
                 NSErrorToString(content.error));
+      Stop();
       return -1;
     }
     SCDisplay* display = nil;
@@ -243,18 +262,19 @@ int SpeakerCapturerMacosx::Start() {
     if (!display) display = content.content.displays.firstObject;
     if (!display) {
       LOG_ERROR("No display available for system audio capture");
+      Stop();
       return -1;
     }
     LOG_INFO("Starting system audio capture with current display {}", display.displayID);
 
     SCStreamConfiguration* config = [[SCStreamConfiguration alloc] init];
     config.capturesAudio = YES;
+    // Keep audio written to the virtual microphone out of the desktop return stream.
+    config.excludesCurrentProcessAudio = YES;
     config.sampleRate = 48000;
     config.channelCount = 1;
     SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:display
                                                       excludingWindows:@[]];
-    impl_->state = std::make_shared<AudioCallbackState>();
-    impl_->state->callback = impl_->callback;
     impl_->delegate = [[SpeakerCaptureDelegate alloc] initWithState:impl_->state];
     impl_->stream = [[SCStream alloc] initWithFilter:filter
                                        configuration:config
@@ -271,18 +291,6 @@ int SpeakerCapturerMacosx::Start() {
 
     auto start_reply = std::make_shared<CaptureReply<StreamReply>>();
     SCStream* stream = impl_->stream;
-    const auto state = impl_->state;
-    state->running = true;
-    impl_->restart_listener = ^(UInt32, const AudioObjectPropertyAddress*) {
-      if (state->running.exchange(false))
-        LOG_WARN("Core Audio service restarted during system audio capture");
-    };
-    const OSStatus status = AudioObjectAddPropertyListenerBlock(
-        kAudioObjectSystemObject, &kServiceRestarted, impl_->queue, impl_->restart_listener);
-    if (status != noErr) {
-      LOG_WARN("Could not observe Core Audio service restarts: {}", status);
-      impl_->restart_listener = nil;
-    }
     [stream startCaptureWithCompletionHandler:^(NSError* error) {
       if (!start_reply->Complete({error}) && !error) {
         [stream stopCaptureWithCompletionHandler:nil];
@@ -307,6 +315,7 @@ int SpeakerCapturerMacosx::Start() {
 
 int SpeakerCapturerMacosx::Stop() {
   @autoreleasepool {
+    impl_->muted_tap.Stop();
     if (auto state = std::exchange(impl_->state, {})) {
       std::lock_guard<std::mutex> lock(state->mutex);
       state->running = false;
@@ -340,6 +349,7 @@ int SpeakerCapturerMacosx::Stop() {
 bool SpeakerCapturerMacosx::IsRunning() const {
   const auto& state = impl_->state;
   if (!state || !state->running) return false;
+  if (mute_local_output_) return impl_->muted_tap.IsRunning(kAudioCallbackTimeout);
   // ScreenCaptureKit delivers audio buffers even when the output is silent.
   const auto last_audio = state->last_audio.load(std::memory_order_relaxed);
   return Clock::now() - last_audio < kAudioCallbackTimeout;

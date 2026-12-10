@@ -33,9 +33,6 @@ struct InteractionState {
   int screen_height_ = 720;
   std::atomic<int> selected_display_{0};
   char remote_id_display_[12] = "";
-  unsigned char audio_buffer_[720]{};
-  int audio_len_ = 0;
-  bool audio_buffer_fresh_ = false;
   bool need_to_rejoin_ = false;
   std::chrono::steady_clock::time_point last_rejoin_check_time_ =
       std::chrono::steady_clock::now();
@@ -55,7 +52,7 @@ struct UpdateState {
 
 struct UiState {
   bool rejoin_ = false;
-  bool show_password_ = true;
+  bool show_password_ = false;
   bool show_connection_status_window_ = false;
   bool is_client_mode_ = false;
   std::atomic<bool> is_server_mode_{false};

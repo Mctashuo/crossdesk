@@ -11,7 +11,7 @@ After cloning, run build and packaging commands from the repository root. The [X
 The default configuration builds the desktop client. Use `--CROSSDESK_BUILD_DESKTOP=n --CROSSDESK_BUILD_CLI=y` for the terminal controller alone, or enable both options to build both clients. See the [CLI guide](../apps/cli/README.md) (Chinese) for dependency preparation, usage and installation.
 
 - Git, [Xmake](https://xmake.io/guide/quick-start.html) (3.1.1 or newer for both desktop and mobile), and the platform toolchain listed below.
-- The build scripts use Xmake to manage **CMake 3.x (≥ 3.21, < 4.0)**, **Rust 1.92.0**, and other dependencies. The first build downloads tools and source archives. See the [Slint package configuration](../deps/thirdparty/slint/xmake.lua) for the constraints.
+- The build scripts use Xmake to manage **CMake 3.x (≥ 3.21, < 4.0)**, **Rust 1.95.0**, and other dependencies. The first build downloads tools and source archives. See the [Slint package configuration](../deps/thirdparty/slint/xmake.lua) for the constraints.
 
 The HarmonyOS Slint desktop port compiles the shared desktop UI and application logic; see its [PC installation and permission guide (Chinese)](../apps/harmony/desktop-port/README.md) (API 26). The separate ArkUI phone / tablet project is documented in the [HarmonyOS guide (Chinese)](../apps/harmony/README.md). Use the respective scripts instead of reconfiguring the desktop root project.
 
@@ -29,13 +29,29 @@ xmake r crossdesk
 
 Use `release` for performance measurements; `debug` keeps symbols and disables application compiler optimizations.
 
-Installer packaging also uses NSIS. Copy the repository's [nsProcess.dll](../apps/desktop/scripts/windows/nsProcess.dll) into NSIS's `Plugins/x86-unicode` directory and ensure `makensis` is on `PATH`. After building Release, run:
+To build the x86 portable client for 32-bit Windows 10 on an x64 build machine:
 
 ```powershell
-.\apps\desktop\scripts\windows\pkg_x64.ps1 1.4.3
+xmake f -c -p windows -a x86 -m release --CROSSDESK_PORTABLE=true --USE_CUDA=false -y
+xmake b crossdesk
+.\build\windows\x86\release\crossdesk.exe
 ```
 
-See the [Windows packaging script](../apps/desktop/scripts/windows/pkg_x64.ps1) and [CI workflow](../.github/workflows/build.yml) for the full process. Manual deployment must retain the runtime libraries, both service helpers and the `usbmmidd_v2` driver folder (copied into the output directory by xmake after the build); see [Windows Service](../README.md#windows-service).
+Distribute the EXEs, DLLs and `usbmmidd_v2` folder from that output directory together. High-band privacy masking requires an x64 process.
+
+Installer packaging requires NSIS with `makensis` on `PATH`. To build the x86 installer with the updater and Windows service, use a separate output directory for the non-portable build:
+
+```powershell
+xmake f -c -p windows -a x86 -m release -o build/installer --CROSSDESK_VERSION=1.7.8 --CROSSDESK_PORTABLE=false --USE_CUDA=false -y
+xmake b crossdesk
+.\apps\desktop\scripts\windows\pkg.ps1 -Arch x86 -Version v1.7.8 -BuildRoot build/installer
+```
+
+The installer is written to `apps/desktop/scripts/windows/crossdesk-win-x86-v1.7.8.exe`. For the x64 installer, use `x64` in both architecture arguments. See the [Windows packaging script](../apps/desktop/scripts/windows/pkg.ps1) and [CI workflow](../.github/workflows/build.yml) for the full process. Manual deployment must retain the runtime libraries, both service helpers and the `usbmmidd_v2` driver folder (copied into the output directory by xmake after the build); see [Windows Service](../README.md#windows-service).
+
+After a portable build, use `pkg.ps1 -Arch x86 -Version v1.7.8 -Portable` to create the ZIP. The build workflow uploads installers and portable ZIPs for both x86 and x64. Only x64 enables CUDA. Desktop version tags publish all four files to GitHub Releases and the download server and update `version.json`.
+
+The manual `sign_windows_test` option submits both installers for test signing. Before using it for both architectures, sync the SignPath project's artifact configuration with the [repository XML](../apps/desktop/scripts/windows/signpath-installer.xml) so it accepts the `arch` and `version` parameters.
 
 ## macOS
 
@@ -62,7 +78,7 @@ The scripts create an `.app` and `.pkg` containing the Slint runtime. Release up
 
 Developer ID installers inspect the old app in `preinstall`. For unsigned or ad-hoc builds, they atomically record a migration marker at `/Library/Application Support/CrossDesk/permission-migration.json` on the target volume. After installation, quit the old app and launch the new version. The Developer ID app migrates Accessibility and Screen Recording in the background for the current user. The marker also supports offline target volumes and users who log in later.
 
-Per-service progress is stored in `~/Library/Application Support/CrossDesk/PermissionMigration/progress.json` for each user. Completed services and valid grants are preserved. Failed or interrupted services can be retried from **Settings → System permissions → Retry migration**. Choose **Later** to continue using the app while migration is running or needs attention. Affected host features become available after authorization. Failure to record the installer marker is logged and installation continues. For stale grants from earlier installations or changes between certificate signing identities, see [macOS permission repair](FAQ.md#repair-macos-permissions).
+Per-service progress is stored in `~/Library/Application Support/cn.crossdesk.app/PermissionMigration/progress.json` for each user. On first use of this path, the app imports existing progress from the old directory. Completed services and valid grants are preserved. Failed or interrupted services can be retried from **Settings → System permissions → Retry migration**. Choose **Later** to continue using the app while migration is running or needs attention. Affected host features become available after authorization. Failure to record the installer marker is logged and installation continues. For stale grants from earlier installations or changes between certificate signing identities, see [macOS permission repair](FAQ.md#repair-macos-permissions).
 
 ### Developer ID signing and notarization
 
@@ -137,10 +153,10 @@ reproduce CI. Install the base build dependencies first:
 sudo apt-get update
 sudo apt-get install -y \
   git curl unzip build-essential gcc-10 g++-10 python3-pip \
-  pkg-config binutils dpkg-dev libdbus-1-dev \
+  pkg-config binutils dpkg-dev libdbus-1-dev libsystemd-dev \
   libx11-dev libxext-dev libxrender-dev libxft-dev libfribidi-dev libxrandr-dev \
   libxinerama-dev libxcursor-dev libxi-dev libxfixes-dev libxv-dev \
-  libxtst-dev libxcb-randr0-dev libxcb-xtest0-dev libxcb-xinerama0-dev \
+  libxtst-dev libxkbcommon-dev libwayland-dev libxcb-randr0-dev libxcb-xtest0-dev libxcb-xinerama0-dev \
   libxcb-shape0-dev libxcb-xkb-dev libxcb-xfixes0-dev libxcb-shm0-dev \
   libasound2-dev libsndio-dev libpulse-dev libfuse-dev libfuse3-dev \
   libgl1-mesa-dev
@@ -344,7 +360,7 @@ For more information, please refer to the [official Xmake documentation](https:/
 
 The native client has a separate Xcode project. Run it on an arm64 iPhone or iPad with iOS 16+ or in the iOS simulator on an Apple Silicon Mac. See the [iOS development guide](../apps/ios/README.md) for build and media/file-transfer checks.
 
-[iOS CI](../.github/workflows/build-ios.yml) runs on relevant pull requests, from the main workflow, or manually. It builds for physical devices, verifies the arm64 architecture, version, source metadata and privacy declarations, and packages the unsigned app and debug symbols in a ZIP. Sign this build before installing it on a device.
+[iOS CI](../.github/workflows/build-ios.yml) runs on relevant pull requests, from the main workflow, or manually. It builds for physical devices, verifies the arm64 architecture, version, source metadata and privacy declarations, and produces an unsigned IPA and a ZIP containing the same app and its debug symbols. GitHub Releases include both files. Sign the IPA with your development identity and a provisioning profile for your device before installing it.
 
 ## Refreshing screenshots
 

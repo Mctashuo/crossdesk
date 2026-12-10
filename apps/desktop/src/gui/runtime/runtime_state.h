@@ -47,7 +47,7 @@ struct InfrastructureState {
   ConfigCenter::LANGUAGE localization_language_ =
       ConfigCenter::LANGUAGE::CHINESE;
   std::unique_ptr<PathManager> path_manager_;
-  std::string exec_log_path_;
+  std::filesystem::path exec_log_path_;
   std::string dll_log_path_;
   std::string cache_path_;
 #ifdef _WIN32
@@ -73,7 +73,8 @@ struct RecentConnectionsState {
 };
 
 struct PeerState {
-  MiniRtcSignalStatus signal_status_ = MiniRtcSignalStatus::MiniRtcSignalClosed;
+  std::atomic<MiniRtcSignalStatus> signal_status_{MiniRtcSignalStatus::MiniRtcSignalClosed};
+  std::chrono::steady_clock::time_point signal_retry_at_{};
   std::string signal_status_str_;
   std::atomic<bool> signal_connected_{false};
   MiniRtcPeerPtr *peer_ = nullptr;
@@ -201,18 +202,40 @@ struct ConnectionState {
   std::shared_mutex remote_sessions_mutex_;
   TaskQueueLockFree session_cleanup_queue_;
   std::unordered_map<std::string, std::future<void>> session_cleanup_tasks_;
-  std::future<void> connection_peer_cleanup_;
+  std::shared_future<void> connection_peer_cleanup_;
   std::unordered_map<std::string, std::future<void>> controller_cleanup_tasks_;
   struct PendingReconnect {
     std::string password;
     bool remember_password = false;
     bool background = false;
+    std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
   };
   std::unordered_map<std::string, PendingReconnect> pending_reconnects_;
+  std::unordered_map<std::string, const char*> reconnect_errors_;
 
-  mutable std::shared_mutex connection_status_mutex_;
+  std::shared_mutex connection_status_mutex_;
   std::unordered_map<std::string, MiniRtcConnectionStatus> connection_status_;
-  std::unordered_map<std::string, std::string> connection_host_names_;
+  std::unordered_map<std::string, uint64_t> controller_connection_epochs_;
+  uint64_t next_controller_connection_epoch_ = 0;
+  struct DisplayWindowSubscription {
+    std::vector<int> slots;
+    bool separate_cursor;
+  };
+  std::unordered_map<std::string, DisplayWindowSubscription> controller_display_windows_;
+  std::unordered_set<std::string> cursor_image_controllers_;
+  struct ControllerHost {
+    std::string name;
+    HostPlatform platform = HostPlatform::Unknown;
+#ifdef __APPLE__
+    bool advertised_key_events = false;
+    std::chrono::steady_clock::time_point keyboard_retry_at{};
+    bool NeedsKeyEvents(bool ime_active) const {
+      return ime_active && (platform == HostPlatform::Windows || platform == HostPlatform::Linux);
+    }
+#endif
+  };
+  std::unordered_map<std::string, ControllerHost> controller_hosts_;
   IncomingSessionState incoming_sessions_;
   IncomingSessionPublisher incoming_session_publisher_;
   struct IncomingHistory {

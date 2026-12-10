@@ -133,6 +133,19 @@ int main() {
                            kCGEventFlagMaskControl | kRightCtrl, {{0xA0, false}});
   ok &= ExpectFlagsChanged("Remapped Caps Lock up", capturer, forwarded,
                            kVK_RightCommand, 0, {{0x5C, false}});
+  // The inferred Control on a letter is the same physical key as the
+  // captured remap. It must not give the remote shortcut an extra Control.
+  ok &= ExpectFlagsChanged("Remapped key starts a chord", capturer, forwarded,
+                           kVK_RightCommand, kCGEventFlagMaskControl | kRightCtrl, {{0x5C, true}});
+  forwarded.clear();
+  capturer.ForwardKey(kVK_ANSI_A, {0x41}, true, 1, kCGEventFlagMaskControl | kRightCtrl);
+  capturer.ForwardKey(kVK_ANSI_A, {0x41}, false, 2, kCGEventFlagMaskControl | kRightCtrl);
+  if (forwarded != KeyEvents{{0x41, true}, {0x41, false}}) {
+    std::cerr << "Remapped chord forwarded an extra modifier\n";
+    ok = false;
+  }
+  ok &= ExpectFlagsChanged("Remapped chord releases Command", capturer, forwarded,
+                           kVK_RightCommand, 0, {{0x5C, false}});
   // The plain Right Control key keeps reporting itself afterwards.
   ok &= ExpectFlagsChanged("Right Control down after remap", capturer,
                            forwarded, kVK_RightControl,
@@ -227,7 +240,7 @@ int main() {
   // Reset drops a previous remap.
   ok &= ExpectFlagsChanged("Remapped key down before reset", capturer,
                            forwarded, kVK_RightCommand, ctrl, {{0x5C, true}});
-  capturer.modifier_keys_.Reset(0);
+  capturer.ReleaseCapturedKeys(0);
   ok &= ExpectFlagsChanged("Right Control after reset", capturer, forwarded,
                            kVK_RightControl, ctrl, {{0xA3, true}});
   ok &= ExpectFlagsChanged("Right Control up after reset", capturer, forwarded,

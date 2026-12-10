@@ -10,9 +10,11 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
+#include <CoreGraphics/CoreGraphics.h>
 #include <remote_action.h>
 
 #include "device_controller.h"
@@ -29,7 +31,8 @@ class PlatformMouseController final : public MouseController {
  public:
   int Init(std::vector<DisplayInfo> display_info_list) override;
   int Destroy() override;
-  int SendMouseCommand(RemoteAction remote_action, int display_index) override;
+  int SendMouseCommand(RemoteAction remote_action, int display_index,
+                       uint64_t modifier_flags = 0) override;
   unsigned ReleasePressedButtons(unsigned mask = 7) override;
   void UpdateDisplayInfoList(
       const std::vector<DisplayInfo>& display_info_list) override;
@@ -46,7 +49,7 @@ class PlatformMouseController final : public MouseController {
 
   int BeginClick(ClickTracker& tracker, int x, int y);
   int EndClick(ClickTracker& tracker, int x, int y);
-  int InjectPreciseScroll(const Mouse& mouse);
+  int InjectPreciseScroll(const Mouse& mouse, uint64_t flags, std::optional<CGPoint> location);
   // Requires scroll_mutex_.
   void PostScrolls(const std::vector<PointScroll>& scrolls);
   void CloseScrollGesture();
@@ -65,6 +68,8 @@ class PlatformMouseController final : public MouseController {
   ScrollPointCarry scroll_carry_x_;
   ScrollPointCarry scroll_carry_y_;
   ScrollGesture scroll_gesture_;
+  uint64_t scroll_modifier_flags_ = 0;
+  std::optional<CGPoint> scroll_location_;
   std::chrono::steady_clock::time_point last_scroll_{};
   bool stopping_ = false;
   std::thread scroll_watchdog_;

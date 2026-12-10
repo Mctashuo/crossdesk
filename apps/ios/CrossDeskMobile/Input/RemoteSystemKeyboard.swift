@@ -217,6 +217,7 @@ final class RemoteKeyboardController: UIViewController, ObservableObject {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         rememberKeyboardHeight()
+        geometry?.refreshCoveredFrames()
     }
 
     func rememberKeyboardHeight() {
@@ -234,6 +235,10 @@ final class RemoteKeyboardController: UIViewController, ObservableObject {
     func stop() {
         guard acceptingInput else { return }
         acceptingInput = false
+        if geometry?.systemInputBar === inputBar {
+            geometry?.systemInputBar = nil
+            geometry?.refreshCoveredFrames()
+        }
         finishKeyboardPresentation()
         editor.stop()
         inputBar.switchKeyboard = nil
@@ -258,6 +263,35 @@ final class RemoteKeyboardGeometry: ObservableObject {
     private var heights: [String: CGFloat] = [:]
     weak var systemInputBar: UIView?
     weak var computerPanel: UIView?
+    weak var inputSurface: UIView? {
+        didSet { refreshCoveredFrames() }
+    }
+    @Published private(set) var coveredFrames: [CGRect] = []
+    private var frameUpdatePending = false
+
+    private func frames(in surface: UIView) -> [CGRect] {
+        guard let window = surface.window else { return [] }
+        var frames = [systemInputBar, computerPanel].compactMap { panel -> CGRect? in
+            guard let panel, panel.window === window else { return nil }
+            return panel.convert(panel.bounds, to: surface)
+        }
+        if systemInputBar?.window === window {
+            frames.append(surface.keyboardLayoutGuide.layoutFrame)
+        }
+        return frames.map { $0.intersection(surface.bounds) }.filter { !$0.isEmpty }
+    }
+
+    func refreshCoveredFrames() {
+        guard !frameUpdatePending, (inputSurface.map(frames(in:)) ?? []) != coveredFrames else { return }
+        frameUpdatePending = true
+        // UIKit and SwiftUI can lay out the keyboard and video in either order.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.frameUpdatePending = false
+            let frames = self.inputSurface.map(self.frames(in:)) ?? []
+            if frames != self.coveredFrames { self.coveredFrames = frames }
+        }
+    }
 
     func visibleHeight(in surface: UIView, at point: CGPoint? = nil) -> CGFloat {
         guard let window = surface.window else { return surface.bounds.height }
@@ -535,9 +569,11 @@ final class RemoteKeyboardInputBar: UIView {
 /// the insertion point. Nothing typed at the old location may be rewritten there.
 final class RemoteKeyboardInputContext: ObservableObject {
     weak var editor: RemoteTextInputView?
+    weak var hardwareSurface: RemoteTouchSurface?
 
     func remoteFocusWillChange() {
         editor?.finishInputContext()
+        hardwareSurface?.hardwareEditor.finishInputContext()
     }
 }
 
@@ -545,6 +581,8 @@ final class RemoteTextInputView: UITextField, UITextFieldDelegate {
     var applyEdit: ((Int, String) -> Bool)?
     var key: ((UInt) -> Void)?
     private(set) var acceptingInput = true
+    var filterHardwarePresses: ((Set<UIPress>, Bool) -> Set<UIPress>)?
+    var didResignHardwareFocus: (() -> Void)?
     var automaticallyFocus = true
     private var sentText = ""
     private var committedText = ""
@@ -579,6 +617,31 @@ final class RemoteTextInputView: UITextField, UITextFieldDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil && acceptingInput && automaticallyFocus { becomeFirstResponder() }
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        filterHardwarePresses == nil && super.canPerformAction(action, withSender: sender)
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let remaining = filterHardwarePresses?(presses, true) ?? presses
+        if !remaining.isEmpty { super.pressesBegan(remaining, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let remaining = filterHardwarePresses?(presses, false) ?? presses
+        if !remaining.isEmpty { super.pressesEnded(remaining, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let remaining = filterHardwarePresses?(presses, false) ?? presses
+        if !remaining.isEmpty { super.pressesCancelled(remaining, with: event) }
+    }
+
+    @discardableResult
+    override func resignFirstResponder() -> Bool {
+        if isFirstResponder { didResignHardwareFocus?() }
+        return super.resignFirstResponder()
     }
 
     override func caretRect(for position: UITextPosition) -> CGRect { .zero }
@@ -673,6 +736,8 @@ final class RemoteTextInputView: UITextField, UITextFieldDelegate {
             return false
         }
         sentText = current
+        // Bound the hidden hardware editor's history between remote caret changes.
+        if filterHardwarePresses != nil && marked == nil && current.utf8.count >= 1024 { resetContext() }
         return marked == nil
     }
 

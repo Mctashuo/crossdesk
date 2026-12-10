@@ -1,17 +1,26 @@
 #ifndef CROSSDESK_GUI_KEYBOARD_CONTROLLER_H_
 #define CROSSDESK_GUI_KEYBOARD_CONTROLLER_H_
 
+#include <chrono>
 #include <cstdint>
+#include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
+#include <variant>
 
 #include <remote_action.h>
 
-#include "keyboard_state.h"
+#include "captured_keyboard_queue.h"
+#include "features/clipboard/clipboard_text_channels.h"
 #include "input_outcome.h"
 #include "pending_key_releases.h"
 #include "window_shift_state.h"
+#if defined(__linux__) && !defined(__OHOS__)
+#include "platform/linux/input/wayland_keyboard_state.h"
+#endif
 
 namespace crossdesk {
 
@@ -25,9 +34,25 @@ public:
 
   int SendKeyCommand(int key_code, bool is_down, uint32_t scan_code = 0,
                      bool extended = false);
-  void SendWindowKey(int key_code, bool is_down, bool shift);
+  // Native capture and window key events are drained on the UI thread.
+  bool TakeEscapePress() { return std::exchange(escape_pressed_, false); }
+  void SendWindowKey(int key_code, bool is_down, bool shift, bool altgr = false,
+                     const std::string& text = {}, bool prefer_key = false);
+#if defined(__linux__) && !defined(__OHOS__)
+  bool UsesWaylandWindow() const { return wayland_keyboard_.Active(); }
+  void SetWaylandSurface(void* surface) {
+    wayland_keyboard_.SetSurface(reinterpret_cast<uintptr_t>(surface));
+  }
+  void ObserveWaylandKey(uint64_t surface, uint32_t seat, WaylandKeyEvent kind,
+                         uint32_t value, uint64_t order);
+#endif
   void SyncPointerShift(bool shift);
   void ReleaseInferredWindowShift();
+  bool HasPressedKeys();
+  bool IsKeyPressed(int key_code);
+  void SendText(const std::string& text);
+  void FlushPendingPaste();
+  bool DeferPointerForPaste(const RemoteAction& action, float wheel_delta, bool precise);
   void ForceReleasePressedKeys();
   void RecoverCapturedState(const PressedKeys& pressed);
   void SendHeartbeat(bool force);
@@ -40,6 +65,9 @@ public:
                                 const char *reason);
   void ReleaseAllRemotePressedKeys(const char* reason);
   void CheckRemoteTimeouts();
+#ifdef __APPLE__
+  uint64_t RemotePointerModifierFlags(const std::string& remote_id);
+#endif
 
 private:
   struct RemoteState {
@@ -49,9 +77,32 @@ private:
     bool keyboard_state_seen = false;
   };
 
+#if defined(__linux__) && !defined(__OHOS__)
+  void SendWaylandKey(KeyboardKey key, bool down);
+  void SyncWaylandShift(bool infer);
+  WaylandKeyboardState wayland_keyboard_{[this](KeyboardKey key, bool down) { SendWaylandKey(key, down); }};
+#endif
   WindowShiftState::Held HeldShift();
+  bool IsPasteShortcut(int key_code);
+  void ForwardKey(const KeyboardInput& key);
+  void ForwardText(const std::string& text);
+  struct DeferredPointer {
+    Mouse mouse;
+    int display;
+    float wheel_delta;
+    bool precise;
+  };
+  using DeferredInput = std::variant<CapturedKeyboardQueue::Event, DeferredPointer>;
+  void ReplayPointer(const DeferredPointer& pointer);
+  void QueueAfterPaste(DeferredInput event);
+  std::deque<DeferredInput> paste_queue_;
+  std::shared_ptr<ClipboardTextChannels::Receipt> paste_receipt_;
+  std::chrono::steady_clock::time_point paste_deadline_;
+  uint64_t paste_generation_ = 0;
+  int suppressed_paste_key_ = 0;
   void TrackPressedKey(int key_code, bool is_down, uint32_t scan_code,
                        bool extended);
+  InputOutcome InjectRemoteText(const std::string& text);
   bool InjectRemoteKey(int key_code, bool is_down, uint32_t scan_code,
                        bool extended);
   // Caller holds remote_input_mutex_. Copy the id because this erases state.
@@ -60,6 +111,7 @@ private:
   GuiRuntime &owner_;
   PressedKeys pressed_keys_;
   WindowShiftState window_shift_;
+  bool escape_pressed_ = false;
   std::mutex pressed_keys_mutex_;
   uint32_t state_sequence_ = 0;
   uint32_t last_heartbeat_tick_ = 0;

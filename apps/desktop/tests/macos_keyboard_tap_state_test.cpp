@@ -5,6 +5,7 @@
 namespace {
 
 bool tap_enabled = false;
+CGEventFlags TestFlagsState(CGEventSourceStateID) { return 0; }
 
 CFMachPortRef CreateTestTap(CGEventTapLocation, CGEventTapPlacement,
                            CGEventTapOptions, CGEventMask, CGEventTapCallBack,
@@ -24,6 +25,7 @@ bool Expect(bool condition, const char* message) {
 
 }  // namespace
 
+#define CGEventSourceFlagsState TestFlagsState
 #define CGEventTapCreate CreateTestTap
 #define CGEventTapEnable EnableTestTap
 #define CGEventTapIsEnabled TestTapIsEnabled

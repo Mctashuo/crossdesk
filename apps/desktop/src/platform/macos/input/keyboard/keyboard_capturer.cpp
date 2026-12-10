@@ -1,22 +1,23 @@
 #include "keyboard_capturer.h"
 
-#include <Carbon/Carbon.h>
 #include <IOKit/hidsystem/IOHIDLib.h>
 #include <IOKit/hidsystem/IOHIDParameter.h>
 
+#include <time.h>
+#include <unistd.h>
+
 #include <cstdint>
 #include <string>
-#include <unordered_map>
 
 #include "keyboard_converter.h"
 #include "../mac_injected_event.h"
+#include "../macos_modifier_keys.h"
 #include "rd_log.h"
 
 namespace crossdesk {
 
 static OnKeyAction g_on_key_action = nullptr;
 static void* g_user_ptr = nullptr;
-static std::unordered_map<int, int> g_unmapped_keycode_to_vk;
 
 static int VkCodeFromUnicode(UniChar ch) {
   if (ch >= 'a' && ch <= 'z') {
@@ -70,41 +71,13 @@ static int VkCodeFromUnicode(UniChar ch) {
   }
 }
 
-static int ResolveVkCodeFromMacEvent(CGEventRef event, CGKeyCode key_code,
-                                     bool is_key_down) {
-  auto key_it = CGKeyCodeToVkCode.find(key_code);
-  if (key_it != CGKeyCodeToVkCode.end()) {
-    if (is_key_down) {
-      g_unmapped_keycode_to_vk.erase(static_cast<int>(key_code));
-    }
-    return key_it->second;
-  }
-
-  int vk_code = -1;
-  UniChar chars[4] = {0};
-  UniCharCount char_count = 0;
-  CGEventKeyboardGetUnicodeString(event, 4, &char_count, chars);
-  if (char_count > 0) {
-    vk_code = VkCodeFromUnicode(chars[0]);
-  }
-
-  if (vk_code < 0) {
-    auto fallback_it =
-        g_unmapped_keycode_to_vk.find(static_cast<int>(key_code));
-    if (fallback_it != g_unmapped_keycode_to_vk.end()) {
-      vk_code = fallback_it->second;
-    }
-  }
-
-  if (vk_code >= 0) {
-    if (is_key_down) {
-      g_unmapped_keycode_to_vk[static_cast<int>(key_code)] = vk_code;
-    } else {
-      g_unmapped_keycode_to_vk.erase(static_cast<int>(key_code));
-    }
-  }
-
-  return vk_code;
+static int ResolveVkCodeFromMacEvent(CGEventRef event, CGKeyCode key_code) {
+  const auto it = CGKeyCodeToVkCode.find(key_code);
+  if (it != CGKeyCodeToVkCode.end()) return it->second;
+  UniChar chars[4]{};
+  UniCharCount count = 0;
+  CGEventKeyboardGetUnicodeString(event, 4, &count, chars);
+  return count ? VkCodeFromUnicode(chars[0]) : -1;
 }
 
 bool PlatformKeyboardCapturer::ConsumeLocalFullscreenKey(CGKeyCode key_code,
@@ -114,23 +87,222 @@ bool PlatformKeyboardCapturer::ConsumeLocalFullscreenKey(CGKeyCode key_code,
       [this] { return RequestLocalFullscreen(g_user_ptr); });
 }
 
-void PlatformKeyboardCapturer::ForwardModifierEdges(CGEventFlags flags,
-                                                    CGKeyCode key_code) {
+CGEventFlags PlatformKeyboardCapturer::ModifierSides(CGEventFlags flags) const {
+  CGEventFlags sides = 0;
+  for (const auto& pair : kMacModifierPairs) {
+    const auto& [left, right] = pair.sides;
+    const auto mask = left.mask | right.mask;
+    auto held = flags & mask;
+    if (!held && (flags & pair.aggregate)) {
+      held = modifier_keys_.PressedSides() & mask;
+      if (!held) held = forwarded_modifier_sides_ & mask;
+      if (!held) held = left.mask;
+    }
+    sides |= held;
+  }
+  return sides;
+}
+
+void PlatformKeyboardCapturer::SyncModifiers(CGEventFlags allowed_inferred) {
+  CGEventFlags physical = 0;
+  for (auto& [native, press] : presses_) {
+    press.inferred_modifiers &= allowed_inferred;
+    physical |= press.inferred_modifiers;
+  }
+  CGEventFlags desired = 0;
+  for (const auto& pair : kMacModifierPairs) {
+    for (const auto& side : pair.sides) {
+      const auto held = presses_.find(side.key);
+      if (held == presses_.end()) {
+        if (physical & side.mask) desired |= side.mask;
+        continue;
+      }
+      // A remapped physical key and a real key may own the same remote side.
+      for (const auto& reported_pair : kMacModifierPairs)
+        for (const auto& reported : reported_pair.sides)
+          if (reported.vk == held->second.key.key_code) desired |= reported.mask;
+    }
+  }
+  for (const auto& pair : kMacModifierPairs)
+    for (const auto& side : pair.sides)
+      if ((desired & ~forwarded_modifier_sides_) & side.mask)
+        g_on_key_action(side.vk, true, 0, false, g_user_ptr);
+  // When an event identifies the other side, keep the family held throughout.
+  const auto released = forwarded_modifier_sides_ & ~desired;
+  if (released) {
+    for (const auto& pair : kMacModifierPairs) {
+      for (const auto& side : pair.sides) {
+        if (released & side.mask) g_on_key_action(side.vk, false, 0, false, g_user_ptr);
+      }
+    }
+  }
+  forwarded_modifier_sides_ = desired;
+}
+
+void PlatformKeyboardCapturer::ForwardKey(CGKeyCode native, KeyboardKey key,
+                                         bool down, CGEventTimestamp time,
+                                         CGEventFlags flags) {
+  const auto it = presses_.find(native);
+  if (it != presses_.end()) key = it->second.key;
+  if (key.key_code <= 0) return;
+  const bool captured = it != presses_.end();
+  if (!down && captured) presses_.erase(it);
+  if (IsKeyboardModifier(key.key_code)) {
+    for (const auto& pair : kMacModifierPairs) {
+      for (const auto& side : pair.sides) {
+        if (side.key != native) continue;
+        if (down) presses_.insert_or_assign(native, KeyPress{key, time});
+        // A real edge takes ownership of this side. Keep an explicitly
+        // reported opposite side if another chord still owns it.
+        if (!down && !captured && !(forwarded_modifier_sides_ & side.mask))
+          g_on_key_action(side.vk, false, 0, false, g_user_ptr);
+        const auto family = pair.sides[0].mask | pair.sides[1].mask;
+        SyncModifiers(~family | (flags & family & ~side.mask));
+        return;
+      }
+    }
+  }
+  if (down) {
+    // Posted shortcuts can carry Command/Ctrl only on the letter itself.
+    // Hold their modifiers until the associated key(s) have been released.
+    const auto sides = ModifierSides(flags);
+    presses_.insert_or_assign(native, KeyPress{key, time, sides});
+    if (sides || forwarded_modifier_sides_) SyncModifiers(sides);
+  }
+  g_on_key_action(key.key_code, down, key.scan_code, key.extended, g_user_ptr);
+  if (!down && forwarded_modifier_sides_) SyncModifiers(~CGEventFlags{0});
+}
+
+bool PlatformKeyboardCapturer::CaptureLayoutText(CGKeyCode key, CGEventRef event, bool down) {
+  auto held = presses_.find(key);
+  const bool owns_text = held != presses_.end() && !held->second.key.key_code;
+  if (!down) {
+    if (owns_text) presses_.erase(held);
+    return owns_text;
+  }
+  if (held != presses_.end() && !owns_text) return false;
+  const auto flags = CGEventGetFlags(event);
+  if (!UsesLayoutText() || !on_text_ ||
+      (flags & (kCGEventFlagMaskCommand | kCGEventFlagMaskControl |
+                kCGEventFlagMaskSecondaryFn | kCGEventFlagMaskNumericPad))) {
+    dead_key_state_ = 0;
+    return owns_text;
+  }
+  auto source = TISCopyCurrentKeyboardLayoutInputSource();
+  if (!source) return owns_text;
+  const auto data = static_cast<CFDataRef>(
+      TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData));
+  if (data != text_layout_ && (!data || !text_layout_ || !CFEqual(data, text_layout_))) {
+    if (data) CFRetain(data);
+    if (text_layout_) CFRelease(text_layout_);
+    text_layout_ = data;
+    dead_key_state_ = 0;
+  }
+  CFRelease(source);
+  if (!text_layout_) return owns_text;
+  UniChar chars[32];
+  UniCharCount count = 0;
+  const auto status = UCKeyTranslate(
+      reinterpret_cast<const UCKeyboardLayout*>(CFDataGetBytePtr(text_layout_)), key,
+      kUCKeyActionDown, (flags >> 16) & 0xff,
+      CGEventGetIntegerValueField(event, kCGKeyboardEventKeyboardType),
+      0, &dead_key_state_, 32, &count, chars);
+  if (status != noErr || (!count && !dead_key_state_)) return owns_text;
+  if (count) {
+    if (chars[0] <= 0x20 || (chars[0] >= 0x7f && chars[0] < 0xa0) ||
+        (chars[0] >= 0xf700 && chars[0] <= 0xf8ff)) return owns_text;
+    auto string = CFStringCreateWithCharacters(nullptr, chars, count);
+    if (!string) return owns_text;
+    char utf8[sizeof(chars) * 2 + 1];
+    const bool valid = CFStringGetCString(string, utf8, sizeof(utf8), kCFStringEncodingUTF8);
+    CFRelease(string);
+    if (!valid) return owns_text;
+    if (forwarded_modifier_sides_) SyncModifiers(ModifierSides(flags));
+    on_text_(utf8);
+  }
+  presses_.insert_or_assign(key, KeyPress{{}, CGEventGetTimestamp(event)});
+  return true;
+}
+
+void PlatformKeyboardCapturer::ObserveKeyRelease(CGKeyCode native, CGEventTimestamp time) {
+  const auto it = presses_.find(native);
+  if (it == presses_.end()) return;
+  if (!CapturedKeyPress<CGEventTimestamp>::IsLater(time, it->second.last_down)) return;
+  const auto key = it->second.key;
+  if (key.key_code) ForwardKey(native, key, false, time, 0);
+  else presses_.erase(it);
+}
+
+void PlatformKeyboardCapturer::ObserveModifierFlags(CGEventFlags flags,
+                                                    CGEventTimestamp time,
+                                                    CGEventType type) {
+  const auto physical = modifier_keys_.PressedSides();
+  for (const auto& pair : kMacModifierPairs) {
+    const auto sides = flags & (pair.sides[0].mask | pair.sides[1].mask);
+    if (!sides && (flags & pair.aggregate)) continue;  // Side is unknown.
+    for (const auto& side : pair.sides) {
+      if (!(physical & side.mask) || (sides & side.mask)) continue;
+      // A posted event can carry incomplete flags while hardware is held.
+      if (CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, side.key)) continue;
+      ObserveKeyRelease(side.key, time);
+      if (!HasCapturedKey(side.key)) modifier_keys_.Forget(side.key);
+    }
+  }
+  // A click or scroll can end a stale inferred hold, but cannot start one.
+  if (forwarded_modifier_sides_ && type != kCGEventKeyDown &&
+      type != kCGEventKeyUp && type != kCGEventFlagsChanged)
+    SyncModifiers(ModifierSides(flags));
+}
+
+bool PlatformKeyboardCapturer::ForwardModifierEdges(CGEventFlags flags,
+                                                   CGKeyCode key_code,
+                                                   CGEventTimestamp time) {
   const auto edges = modifier_keys_.Apply(flags, key_code);
-  if (!g_on_key_action) return;
-  for (int i = 0; i < edges.count; ++i)
-    g_on_key_action(edges.items[i].vk_code, edges.items[i].is_down, 0, false,
-                    g_user_ptr);
+  if (!g_on_key_action) return false;
+  bool captured = false;
+  for (int i = 0; i < edges.count; ++i) {
+    const auto& edge = edges.items[i];
+    captured |= edge.is_down || HasCapturedKey(edge.physical);
+    ForwardKey(edge.physical, {edge.vk_code}, edge.is_down, time, flags);
+  }
+  for (const auto& pair : kMacModifierPairs) {
+    if (key_code != pair.sides[0].key && key_code != pair.sides[1].key) continue;
+    const auto family = pair.sides[0].mask | pair.sides[1].mask;
+    if (!(flags & pair.aggregate)) {
+      // A posted shortcut may supply only an inferred modifier and its up.
+      if (forwarded_modifier_sides_ & family) SyncModifiers(~family);
+    } else {
+      if (HasCapturedKey(key_code)) presses_.at(key_code).last_down = time;
+      captured |= HasCapturedKey(pair.sides[0].key) || HasCapturedKey(pair.sides[1].key);
+    }
+  }
+  return captured;
 }
 
 void PlatformKeyboardCapturer::ResumeAfterTapDisabled() {
   if (!event_tap_) return;
   CGEventTapEnable(event_tap_, true);
+  if (release_tap_) CGEventTapEnable(release_tap_, true);
   // This runs inside the tap callback, so the resynchronized edges stay in
   // order with the key events around the gap. Only the HID state includes
   // modifiers this tap consumed; the combined session state never sees them.
-  ForwardModifierEdges(CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState),
-                       kMacModifierKeyUnknown);
+  if (!g_on_key_action) return;
+  const auto flags = CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState);
+  if (!CaptureAllowed()) {
+    ReleaseCapturedKeys(flags);
+    return;
+  }
+  // Also release ordinary keys whose up went to the local system in the gap.
+  for (auto it = presses_.begin(); it != presses_.end();) {
+    const auto native = it->first;
+    const auto key = (it++)->second.key;
+    if (!IsKeyboardModifier(key.key_code) &&
+        !CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, native)) {
+      if (key.key_code) ForwardKey(native, key, false, 0, flags);
+      else presses_.erase(native);
+    }
+  }
+  ForwardModifierEdges(flags, kMacModifierKeyUnknown, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
 }
 
 CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
@@ -158,42 +330,96 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
     return event;
   }
 
+  const auto time = CGEventGetTimestamp(event);
+  const auto flags = CGEventGetFlags(event);
+  if (!keyboard_capturer->CaptureAllowed()) {
+    keyboard_capturer->ReleaseCapturedKeys(flags);
+    return event;
+  }
+  if (type != kCGEventKeyDown && type != kCGEventKeyUp && type != kCGEventFlagsChanged) {
+    keyboard_capturer->ObserveModifierFlags(flags, time, type);
+    return event;
+  }
+  const auto key_code = static_cast<CGKeyCode>(
+      CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode));
+  // A press delivered locally before pointer entry still needs its local up.
+  const bool was_captured = keyboard_capturer->HasCapturedKey(key_code);
+  if (type != kCGEventFlagsChanged || key_code == kVK_Function || key_code == kVK_CapsLock)
+    keyboard_capturer->ObserveModifierFlags(flags, time, type);
+
   if (type == kCGEventKeyDown || type == kCGEventKeyUp) {
     const bool is_key_down = (type == kCGEventKeyDown);
-    CGKeyCode key_code = static_cast<CGKeyCode>(
-        CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode));
     if (keyboard_capturer->ConsumeLocalFullscreenKey(key_code, event, is_key_down)) {
       return nullptr;
     }
-    int vk_code = ResolveVkCodeFromMacEvent(event, key_code, is_key_down);
-    if (vk_code >= 0) {
-      g_on_key_action(vk_code, is_key_down, 0, false, g_user_ptr);
+    if (is_key_down && !was_captured &&
+        CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat)) return event;
+    if (keyboard_capturer->CaptureLayoutText(key_code, event, is_key_down)) return nullptr;
+    if (key_code == kVK_ANSI_KeypadEnter) {
+      // Keypad Enter shares VK_RETURN; the extended scan code keeps it
+      // distinguishable from the main Enter key on the remote side.
+      keyboard_capturer->ForwardKey(key_code, {0x0D, 0x1C, true}, is_key_down, time, flags);
+    } else {
+      const int vk_code = ResolveVkCodeFromMacEvent(event, key_code);
+      keyboard_capturer->ForwardKey(key_code, {vk_code}, is_key_down, time, flags);
     }
+    if (!is_key_down && !was_captured) return event;
   } else if (type == kCGEventFlagsChanged) {
-    CGKeyCode key_code = static_cast<CGKeyCode>(
-        CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode));
     if (key_code == kVK_Function) return event;
 
-    CGEventFlags current_flags = CGEventGetFlags(event);
     if (key_code == kVK_CapsLock) {
       const bool caps_lock_state =
-          (current_flags & kCGEventFlagMaskAlphaShift) != 0;
+          (flags & kCGEventFlagMaskAlphaShift) != 0;
       if (caps_lock_state != keyboard_capturer->caps_lock_flag_) {
         keyboard_capturer->caps_lock_flag_ = caps_lock_state;
         // Each lock-state change represents a complete press of Caps Lock.
-        g_on_key_action(0x14, true, 0, false, g_user_ptr);
-        g_on_key_action(0x14, false, 0, false, g_user_ptr);
+        const int vk_code = CGKeyCodeToVkCode.at(kVK_CapsLock);
+        g_on_key_action(vk_code, true, 0, false, g_user_ptr);
+        g_on_key_action(vk_code, false, 0, false, g_user_ptr);
       }
       return nullptr;
     }
 
-    // Report each physical modifier with its own code. Reusing this event's
-    // keycode for every changed family paired a left press with a right
-    // release and left the left key held on the remote host.
-    keyboard_capturer->ForwardModifierEdges(current_flags, key_code);
+    if (!keyboard_capturer->ForwardModifierEdges(flags, key_code, time) && !was_captured)
+      return event;
   }
 
   return nullptr;
+}
+
+void PlatformKeyboardCapturer::ReleaseCapturedKeys(CGEventFlags flags) {
+  for (const auto& [native, press] : presses_) {
+    const auto& key = press.key;
+    if (key.key_code && !IsKeyboardModifier(key.key_code))
+      g_on_key_action(key.key_code, false, key.scan_code, key.extended, g_user_ptr);
+  }
+  presses_.clear();
+  if (forwarded_modifier_sides_) SyncModifiers(0);
+  dead_key_state_ = 0;
+  fullscreen_shortcut_ = {};
+  modifier_keys_.Reset(flags);
+  caps_lock_flag_ = (flags & kCGEventFlagMaskAlphaShift) != 0;
+}
+
+// A key-up missed by the session tap may still be delivered to this process.
+static CGEventRef ProcessReleaseCallback(CGEventTapProxy, CGEventType type,
+                                         CGEventRef event, void* context) {
+  auto* capture = static_cast<PlatformKeyboardCapturer*>(context);
+  if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+    if (capture) capture->ResumeAfterTapDisabled();
+    return event;
+  }
+  if (!g_on_key_action || !event ||
+      (type != kCGEventKeyUp && type != kCGEventFlagsChanged) ||
+      CGEventGetIntegerValueField(event, kCGEventSourceUserData) ==
+          kCrossDeskInjectedEvent) return event;
+  const auto time = CGEventGetTimestamp(event);
+  if (type == kCGEventFlagsChanged)
+    capture->ObserveModifierFlags(CGEventGetFlags(event), time, type);
+  else
+    capture->ObserveKeyRelease(static_cast<CGKeyCode>(
+        CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode)), time);
+  return event;
 }
 
 PlatformKeyboardCapturer::PlatformKeyboardCapturer()
@@ -206,12 +432,14 @@ int PlatformKeyboardCapturer::Hook(OnKeyAction on_key_action, void* user_ptr) {
     return 0;
   }
 
-  g_unmapped_keycode_to_vk.clear();
   g_on_key_action = on_key_action;
   g_user_ptr = user_ptr;
 
-  CGEventMask eventMask = (1 << kCGEventKeyDown) | (1 << kCGEventKeyUp) |
-                          (1 << kCGEventFlagsChanged);
+  const CGEventMask release_mask = CGEventMaskBit(kCGEventKeyUp) |
+                                   CGEventMaskBit(kCGEventFlagsChanged);
+  const CGEventMask eventMask = release_mask | CGEventMaskBit(kCGEventKeyDown) |
+      CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventRightMouseDown) |
+      CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventScrollWheel);
 
   event_tap_ = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
                                 kCGEventTapOptionDefault, eventMask,
@@ -234,19 +462,51 @@ int PlatformKeyboardCapturer::Hook(OnKeyAction on_key_action, void* user_ptr) {
   CFRunLoopAddSource(CFRunLoopGetCurrent(), run_loop_source_,
                      kCFRunLoopCommonModes);
 
-  const CGEventFlags current_flags =
-      CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+  CGEventFlags current_flags =
+      CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState);
   caps_lock_flag_ = (current_flags & kCGEventFlagMaskAlphaShift) != 0;
-  // A previous tap may have consumed a modifier that is still held.
-  modifier_keys_.Reset(CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState));
+  for (const auto& pair : kMacModifierPairs) {
+    auto held = current_flags & (pair.sides[0].mask | pair.sides[1].mask);
+    if (!held && (current_flags & pair.aggregate)) {
+      for (const auto& side : pair.sides) {
+        if (CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, side.key))
+          held |= side.mask;
+      }
+    }
+    current_flags |= held;
+  }
+  modifier_keys_.Reset(current_flags);
+
+  if (on_key_action) {
+    release_tap_ = CGEventTapCreateForPid(getpid(), kCGTailAppendEventTap,
+        kCGEventTapOptionListenOnly, release_mask, ProcessReleaseCallback, this);
+    if (release_tap_)
+      release_source_ = CFMachPortCreateRunLoopSource(nullptr, release_tap_, 0);
+    if (release_source_)
+      CFRunLoopAddSource(CFRunLoopGetCurrent(), release_source_, kCFRunLoopCommonModes);
+  }
 
   CGEventTapEnable(event_tap_, true);
   return 0;
 }
 
 int PlatformKeyboardCapturer::Unhook() {
+  presses_.clear();
+  forwarded_modifier_sides_ = 0;
+  if (text_layout_) CFRelease(text_layout_);
+  text_layout_ = nullptr;
+  if (release_source_) {
+    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), release_source_, kCFRunLoopCommonModes);
+    CFRelease(release_source_);
+    release_source_ = nullptr;
+  }
+  if (release_tap_) {
+    CFMachPortInvalidate(release_tap_);
+    CFRelease(release_tap_);
+    release_tap_ = nullptr;
+  }
+  dead_key_state_ = 0;
   fullscreen_shortcut_ = {};
-  g_unmapped_keycode_to_vk.clear();
   g_on_key_action = nullptr;
   g_user_ptr = nullptr;
 
@@ -306,6 +566,13 @@ CGEventFlags ToCGEventFlags(uint32_t injected_flags) {
   return flags;
 }
 
+static bool NextMacCapsLockState(bool cg_event_locked, bool hid_locked) {
+  // On headless Macs without a physical HID keyboard, IOHID can keep reporting
+  // false after Caps Lock is enabled. The CG event source still reflects the
+  // visible state, so include both observations when deciding the next state.
+  return !(cg_event_locked || hid_locked);
+}
+
 static bool ToggleMacCapsLockState(bool& caps_locked) {
   io_service_t service = IOServiceGetMatchingService(
       kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass));
@@ -322,7 +589,7 @@ static bool ToggleMacCapsLockState(bool& caps_locked) {
   bool locked = false;
   kr = IOHIDGetModifierLockState(connect, kIOHIDCapsLockState, &locked);
   if (kr == KERN_SUCCESS) {
-    caps_locked = !locked;
+    caps_locked = NextMacCapsLockState(caps_locked, locked);
     kr = IOHIDSetModifierLockState(connect, kIOHIDCapsLockState, caps_locked);
   }
   IOServiceClose(connect);
@@ -332,14 +599,13 @@ static bool ToggleMacCapsLockState(bool& caps_locked) {
 int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
                                                  uint32_t scan_code,
                                                  bool extended) {
-  (void)scan_code;
-  (void)extended;
   auto key_it = vkCodeToCGKeyCode.find(key_code);
   if (key_it != vkCodeToCGKeyCode.end()) {
-    const CGKeyCode cg_key_code = static_cast<CGKeyCode>(key_it->second);
-    if (cg_key_code == kVK_CapsLock && is_down == injected_caps_lock_down_) {
-      return 0;
-    }
+    const bool keypad_enter =
+        key_code == 0x0D && extended && (scan_code & 0xFFu) == 0x1C;
+    const CGKeyCode cg_key_code = keypad_enter
+        ? static_cast<CGKeyCode>(kVK_ANSI_KeypadEnter)
+        : static_cast<CGKeyCode>(key_it->second);
 
     CGEventSourceRef source =
         CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
@@ -357,21 +623,19 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
     bool caps_locked =
         (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState) &
          kCGEventFlagMaskAlphaShift) != 0;
-    if (cg_key_code == kVK_CapsLock) {
-      if (is_down && !ToggleMacCapsLockState(caps_locked)) {
-        CFRelease(event);
-        LOG_ERROR("ToggleMacCapsLockState failed");
-        return -1;
-      }
-      injected_caps_lock_down_ = is_down;
+    if (cg_key_code == kVK_CapsLock && is_down &&
+        !ToggleMacCapsLockState(caps_locked)) {
+      CFRelease(event);
+      LOG_ERROR("ToggleMacCapsLockState failed");
+      return -1;
     }
 
-    CGEventFlags flags =
-        ToCGEventFlags(injected_modifier_state_.Update(key_code, is_down));
-    g_injected_modifier_flags.store(flags);
+    const auto modifier_flags = ToCGEventFlags(injected_modifier_state_.Update(key_code, is_down));
+    CGEventFlags flags = modifier_flags;
     if (caps_locked) {
       flags |= kCGEventFlagMaskAlphaShift;
     }
+    if (keypad_enter) flags |= kCGEventFlagMaskNumericPad;
     // Physical arrow events carry both flags. macOS uses them to match the
     // user's Mission Control and Spaces shortcuts in the normal event stream.
     if (cg_key_code == kVK_LeftArrow || cg_key_code == kVK_RightArrow ||
@@ -394,8 +658,7 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
         return -1;
       }
       // Without explicit flags it would copy a Command still being released.
-      CGEventSetFlags(fn_release_event, static_cast<CGEventFlags>(
-                                            g_injected_modifier_flags.load()));
+      CGEventSetFlags(fn_release_event, modifier_flags);
       CGEventSetIntegerValueField(fn_release_event, kCGEventSourceUserData,
                                  kCrossDeskInjectedEvent);
       CGEventPost(kCGHIDEventTap, fn_release_event);

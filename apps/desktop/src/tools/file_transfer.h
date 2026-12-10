@@ -24,6 +24,7 @@ class FileReceiver {
   bool OnData(const char* data, size_t size) { return session_.Receive(data, size); }
   void Poll() { session_.Pump(); }
   void Cancel() { session_.Cancel(); }
+  void CancelReceive(uint32_t id) { session_.CancelReceive(id); }
   bool ReserveDirectory(uint32_t id, const std::filesystem::path& directory) {
     return session_.ReserveDirectory(id, directory);
   }
@@ -36,6 +37,7 @@ class FileReceiver {
   }
   void SetOutputDir(const std::filesystem::path& dir) {
     std::lock_guard lock(directory_mutex_);
+    if (output_dir_ == dir) return;
     output_dir_ = dir;
     session_.SetDirectory(dir);
   }

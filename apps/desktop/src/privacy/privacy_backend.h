@@ -17,6 +17,7 @@ struct PrivacyScreenText {
   std::string locked_hint = "Privacy screen is on. Local unlocking is disabled.";
   bool allow_local_unlock = true;
   bool black_screen = false;
+  bool display_off = false;  // Selected when starting privacy; held until recovery.
 };
 
 struct PrivacyCapabilities {
@@ -29,6 +30,7 @@ struct PrivacyHealth {
   std::string failure;
   bool emergency_exit = false;
   bool ready = true;
+  bool verification_pending = false;  // Report uncertainty while keeping an active cover.
 };
 
 // Lifecycle, message pumping and native resource operations run on the
@@ -39,6 +41,7 @@ class PrivacyBackend {
  public:
   virtual ~PrivacyBackend() = default;
   virtual PrivacyCapabilities Query() = 0;
+  virtual PrivacyCapabilities QueryForMode(bool display_off) { return Query(); }
   virtual bool Enable(bool block_input, const PrivacyScreenText& text,
                       std::string& error) = 0;
   // Update a live cover and its local shortcut policy without exposing the desktop.

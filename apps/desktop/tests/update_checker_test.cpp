@@ -36,7 +36,7 @@ bool TestAsyncAndSchedule() {
   std::promise<void> started;
   auto started_future = started.get_future();
   std::atomic<int> calls{0};
-  UpdateChecker checker("1.0.0", [&]() -> std::optional<VersionInfo> {
+  UpdateChecker checker("1.0.0", [&]() -> crossdesk::UpdateCheckResult {
     if (++calls == 1) {
       started.set_value();
       gate.wait();
@@ -82,10 +82,10 @@ bool TestAsyncAndSchedule() {
 bool TestRetryAndCachedResult() {
   int calls = 0;
   UpdateChecker checker(
-      "1.3.5-1-20260529", [&]() -> std::optional<VersionInfo> {
+      "1.3.5-1-20260529", [&]() -> crossdesk::UpdateCheckResult {
         ++calls;
         if (calls <= 4 || calls == 7) {
-          return std::nullopt;
+          return crossdesk::UpdateCheckError::Failed;
         }
         if (calls == 5) {
           return VersionInfo{"1.3.5", "Patch release", "Fixes", "2026-05-29",
@@ -140,7 +140,7 @@ bool TestRetryAndCachedResult() {
 
 bool TestStopDuringFetch() {
   std::atomic<bool> finished{false};
-  UpdateChecker checker("1.0.0", [&]() -> std::optional<VersionInfo> {
+  UpdateChecker checker("1.0.0", [&]() -> crossdesk::UpdateCheckResult {
     std::this_thread::sleep_for(10ms);
     finished = true;
     return VersionInfo{"2.0.0"};
@@ -162,7 +162,7 @@ bool TestSkippedRelease() {
   hotfix.release_date = "2026-12-02";
   hotfix.patch = 1;
   VersionInfo response = next;
-  UpdateChecker checker("1.0.0", [&] { return std::optional<VersionInfo>(response); });
+  UpdateChecker checker("1.0.0", [&] { return response; });
   const TimePoint now{};
   checker.SetSkippedRelease(UpdateChecker::ReleaseKey(next));
   checker.Poll(now);
@@ -196,7 +196,7 @@ bool TestForkBuildVersion() {
   VersionInfo response{"1.7.8-1-20261201"};
   response.patch = 1;
   UpdateChecker checker("v1.7.8-1-fork-20261202",
-                        [&] { return std::optional<VersionInfo>(response); });
+                        [&] { return response; });
   const TimePoint now{};
   checker.Poll(now);
   bool ok = Complete(checker, now);

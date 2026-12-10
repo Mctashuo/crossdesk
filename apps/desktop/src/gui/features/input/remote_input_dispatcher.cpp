@@ -117,11 +117,14 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
     };
     if (!last.completion && last.id == id && last.IsInput() &&
         last.due <= now && due <= now &&
-        IsPreciseScroll(*last.action) && middle(action.m) &&
+        IsPreciseScroll(*last.action) && last.action->mouse_display == action.mouse_display &&
+        last.action->m.relative == action.m.relative && middle(action.m) &&
         last.action->m.scroll_phase == action.m.scroll_phase &&
         last.action->m.momentum_phase == action.m.momentum_phase &&
         mergeable(last.action->m.scroll_x, action.m.scroll_x) &&
         mergeable(last.action->m.scroll_y, action.m.scroll_y)) {
+      last.action->m.x = action.m.x;
+      last.action->m.y = action.m.y;
       last.action->m.scroll_x += action.m.scroll_x;
       last.action->m.scroll_y += action.m.scroll_y;
       return Result::coalesced;
@@ -136,7 +139,8 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
         tail.action->type == ControlType::touch_frame && tail.action->touch_display == action.touch_display &&
         std::equal(action.contacts.begin(), action.contacts.end(),
                    tail.action->contacts.begin(), tail.action->contacts.end(), [](const auto& a, const auto& b) {
-                     return a.id == b.id && a.phase == TouchPhase::move && b.phase == TouchPhase::move;
+                     return !a.pen && !b.pen && a.id == b.id &&
+                            a.phase == TouchPhase::move && b.phase == TouchPhase::move;
                    })) {
       tail.action = action;
       return Result::coalesced;
@@ -171,9 +175,9 @@ void RemoteInputDispatcher::WaitIdle() {
   idle_.wait(lock, [this] { return pending_.empty() && !executing_; });
 }
 
-bool RemoteInputDispatcher::HasPendingReleases() {
+bool RemoteInputDispatcher::HasPendingWork() {
   std::lock_guard lock(mutex_);
-  return !blocked_.empty();
+  return executing_ || !pending_.empty() || !blocked_.empty();
 }
 
 void RemoteInputDispatcher::Stop() {

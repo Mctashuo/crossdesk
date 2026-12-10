@@ -9,6 +9,9 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 
+#include <unordered_map>
+
+#include "captured_key_press.h"
 #include "device_controller.h"
 #include "mac_fullscreen_shortcut.h"
 #include "mac_modifier_keys.h"
@@ -25,7 +28,8 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   int Hook(OnKeyAction on_key_action, void* user_ptr) override;
   int Unhook() override;
   bool IsHookActive() const override {
-    return event_tap_ && CGEventTapIsEnabled(event_tap_);
+    return event_tap_ && CGEventTapIsEnabled(event_tap_) &&
+           (!release_source_ || CGEventTapIsEnabled(release_tap_));
   }
   bool SupportsTextInput() const override { return true; }
   int SendTextCommand(const std::string& text) override;
@@ -34,18 +38,39 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
                           bool extended = false) override;
   bool ConsumeLocalFullscreenKey(CGKeyCode key_code, CGEventRef event,
                                  bool is_down);
-  void ForwardModifierEdges(CGEventFlags flags, CGKeyCode key_code);
+  void ForwardKey(CGKeyCode native, KeyboardKey key, bool down, CGEventTimestamp time,
+                  CGEventFlags flags);
+  bool HasCapturedKey(CGKeyCode key) const { return presses_.count(key) != 0; }
+  bool CaptureLayoutText(CGKeyCode key, CGEventRef event, bool down);
+  void ObserveKeyRelease(CGKeyCode native, CGEventTimestamp time);
+  void ReleaseCapturedKeys(CGEventFlags flags);
+  void ObserveModifierFlags(CGEventFlags flags, CGEventTimestamp time,
+                            CGEventType type);
+  bool ForwardModifierEdges(CGEventFlags flags, CGKeyCode key_code, CGEventTimestamp time = 0);
   void ResumeAfterTapDisabled();
 
  private:
+  struct KeyPress : CapturedKeyPress<CGEventTimestamp> {
+    KeyPress(KeyboardKey key, CGEventTimestamp time, CGEventFlags modifiers = 0)
+        : CapturedKeyPress{key, time}, inferred_modifiers(modifiers) {}
+    CGEventFlags inferred_modifiers;
+  };
+  CGEventFlags ModifierSides(CGEventFlags flags) const;
+  void SyncModifiers(CGEventFlags allowed_inferred);
+
   CFMachPortRef event_tap_ = nullptr;
   CFRunLoopSourceRef run_loop_source_ = nullptr;
-  bool injected_caps_lock_down_ = false;
+  CFMachPortRef release_tap_ = nullptr;
+  CFRunLoopSourceRef release_source_ = nullptr;
+  std::unordered_map<CGKeyCode, KeyPress> presses_;
   MacFullscreenShortcut fullscreen_shortcut_;
+  CFDataRef text_layout_ = nullptr;
+  UInt32 dead_key_state_ = 0;
+  MacModifierKeys modifier_keys_;
+  CGEventFlags forwarded_modifier_sides_ = 0;
 
  public:
   bool caps_lock_flag_ = false;
-  MacModifierKeys modifier_keys_;
   int fn_key_code_ = 0x3F;
   MacKeyboardModifierState injected_modifier_state_;
 };

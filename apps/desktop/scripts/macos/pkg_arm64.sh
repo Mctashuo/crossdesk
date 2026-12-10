@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-# Files created here must be readable by every user (see below).
 umask 022
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -79,9 +78,6 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 
 cp "${EXECUTABLE_PATH}" "${MACOS_DIR}/${APP_NAME_UPPER}"
 cp "$(dirname "${EXECUTABLE_PATH}")/crossdesk_updater" "${MACOS_DIR}/crossdesk_updater"
-install -m 0755 "$(dirname "${EXECUTABLE_PATH}")/crossdesk_microphone_helper" "${MACOS_DIR}/crossdesk_microphone_helper"
-ditto "$(dirname "${EXECUTABLE_PATH}")/CrossDeskMicrophone.driver" "${RESOURCES_DIR}/CrossDeskMicrophone.driver"
-install -m 0755 "${SCRIPT_DIR}/microphone_component.sh" "${RESOURCES_DIR}/microphone_component.sh"
 chmod +x "${MACOS_DIR}/crossdesk_updater"
 chmod +x "${MACOS_DIR}/${APP_NAME_UPPER}"
 
@@ -117,32 +113,25 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <string>${MACOS_MIN_VERSION}</string>
     <key>NSHighResolutionCapable</key>
     <true/>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>应用需要发送 Apple 事件</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>CrossDesk 需要使用麦克风，以便在远程控制时把你的声音传到对方电脑。</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>应用需要录屏权限以捕获屏幕内容</string>
 </dict>
 </plist>
 EOF
+/usr/libexec/PlistBuddy -c "Merge '${PROJECT_ROOT}/apps/desktop/resources/macos/microphone_usage.plist'" "${CONTENTS_DIR}/Info.plist"
 
 xattr -cr "${APP_BUNDLE}" 2>/dev/null || true
 find "${APP_BUNDLE}" -name '._*' -delete
-# Build outputs may carry a private umask; installed code must be readable by
-# every user (coreaudiod loads the driver as _coreaudiod).
-chmod -R u+rwX,go+rX,go-w "${APP_BUNDLE}"
 
 "${SCRIPT_DIR}/bundle_app.sh" "${APP_BUNDLE}" "${BINARY_ARCH}" "$(dirname "${EXECUTABLE_PATH}")/libslint_cpp.dylib"
+# Normalize private build outputs after all resources have been assembled.
+chmod -R u+rwX,go+rX,go-w "${APP_BUNDLE}"
 "${SCRIPT_DIR}/verify_app.sh" "${APP_BUNDLE}" "${BINARY_ARCH}"
 
 echo ".app created successfully."
 
 mkdir -p build_pkg_scripts
-install -m 0755 "${SCRIPT_DIR}/autostart_postinstall.sh" build_pkg_scripts/autostart_postinstall.sh
-install -m 0755 "${SCRIPT_DIR}/postinstall.sh" build_pkg_scripts/postinstall
-install -m 0755 "${SCRIPT_DIR}/microphone_component.sh" build_pkg_scripts/microphone_component.sh
-install -m 0755 "${MACOS_DIR}/crossdesk_microphone_helper" build_pkg_scripts/crossdesk_microphone_helper
+install -m 0755 "${SCRIPT_DIR}/autostart_postinstall.sh" build_pkg_scripts/postinstall
 if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY:--}" != "-" ]]; then
     install -m 0755 "${SCRIPT_DIR}/tcc_migration_preinstall.sh" build_pkg_scripts/preinstall
 fi
@@ -175,8 +164,9 @@ cat > build_pkg_resources/welcome.html <<EOF
 <body>
     <h1>欢迎安装 ${INSTALLER_TITLE}</h1>
     <p>CrossDesk 需要 macOS ${MACOS_MIN_VERSION} 或更高版本，将安装到“应用程序”文件夹。</p>
+    <p>安装包自带虚拟麦克风。要在这台 Mac 上使用控制端的麦克风，请在会议或录音应用中选择 CrossDesk Microphone。</p>
     <p>首次启动时，CrossDesk 会引导你在系统设置中授予必要权限，包括辅助功能、录屏与系统录音等。</p>
-    <p>正式签名版本正常升级时会保留已有权限。从未签名或 ad-hoc 旧版升级后，请退出旧版并启动新版。新版会迁移当前用户的录屏与辅助功能授权，并引导你重新授权。遇到异常可在“设置 → 系统权限”中重试或稍后处理。</p>
+    <p>正式签名版本正常升级时会保留已有权限。从未签名或 ad-hoc 旧版升级后，请退出旧版并启动新版。新版会迁移当前用户的录屏与辅助功能授权，并引导你重新授权。如需重试，可在 CrossDesk 的“设置 → 常规 → 隐私保护”中点击“管理系统权限”。</p>
     <p>安装完成后，请从“应用程序”文件夹启动 CrossDesk。</p>
 </body>
 </html>
@@ -191,6 +181,7 @@ pkgbuild \
   --scripts build_pkg_scripts \
   build_pkg_temp/${APP_NAME}-component.pkg
 
+cp "${RESOURCES_DIR}/CrossDeskMicrophone.pkg" build_pkg_temp/CrossDeskMicrophone.pkg
 cat > build_pkg_temp/Distribution <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
@@ -205,12 +196,17 @@ cat > build_pkg_temp/Distribution <<EOF
     <choices-outline>
         <line choice="default">
             <line choice="${IDENTIFIER}"/>
+            <line choice="cn.crossdesk.microphone.driver"/>
         </line>
     </choices-outline>
     <choice id="default" title="${INSTALLER_TITLE}"/>
     <choice id="${IDENTIFIER}" title="${INSTALLER_TITLE}" visible="false">
         <pkg-ref id="${IDENTIFIER}"/>
     </choice>
+    <choice id="cn.crossdesk.microphone.driver" visible="false">
+        <pkg-ref id="cn.crossdesk.microphone.driver"/>
+    </choice>
+    <pkg-ref id="cn.crossdesk.microphone.driver" version="1">CrossDeskMicrophone.pkg</pkg-ref>
     <pkg-ref id="${IDENTIFIER}" version="${APP_VERSION}" onConclusion="none">crossdesk-component.pkg</pkg-ref>
 </installer-gui-script>
 EOF

@@ -37,7 +37,9 @@ class SpeakerCaptureController {
   SpeakerCaptureController& operator=(const SpeakerCaptureController&) = delete;
 
   void SetEnabled(bool enabled);
+  void SetMuteLocalOutput(bool mute);
   bool IsRunning() const;
+  bool TakeMuteFailure();
   void Shutdown();
 
  private:

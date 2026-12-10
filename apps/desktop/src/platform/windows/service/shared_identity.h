@@ -24,9 +24,18 @@ class SharedHostIdentity {
   ~SharedHostIdentity();
   static bool Configured();
   static bool GuiPresent();
-  static bool Prepare(const std::filesystem::path& cache,
-                      const std::filesystem::path& trusted_devices,
-                      const std::string& host_config, std::string& error);
+  static std::filesystem::path LanDirectory();
+  static std::shared_ptr<void> ClaimLanListeners();
+  static std::string ReadLanFile(const std::filesystem::path& path);
+  static void WriteLanFile(const std::filesystem::path& path, const std::string& data);
+  static void PrepareLanProfile(const std::filesystem::path& source);
+  // An empty initial snapshot means the existing machine identity was validated.
+  // The service command lease serializes preparation and first publication.
+  static bool PrepareInitialSnapshot(const std::filesystem::path& cache,
+                                     const std::filesystem::path& trusted_devices,
+                                     const std::string& host_config, bool ip_only, std::string& snapshot,
+                                     std::string& error);
+  static bool CommitInitialSnapshot(const std::string& snapshot, std::string& error);
   static std::unique_ptr<SharedHostIdentity> AttachGui(
       const std::filesystem::path& cache,
       const std::filesystem::path& trusted_devices, bool import_existing,
@@ -42,9 +51,11 @@ class SharedHostIdentity {
   SharedHostIdentity(std::filesystem::path cache, std::filesystem::path trusted,
                      HANDLE lease, bool gui);
   void Import();
+  std::string SerializeSnapshot(const std::string& configuration) const;
   std::filesystem::path cache_, trusted_;
   HANDLE lease_ = INVALID_HANDLE_VALUE;
   bool gui_ = false;
+  bool lan_bootstrap_ = false;
   std::string host_config_;
   std::mutex mutex_;
 };

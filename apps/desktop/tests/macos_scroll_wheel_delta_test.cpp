@@ -21,7 +21,7 @@ struct WheelCase {
 
 #ifdef __APPLE__
 bool CheckEvent(crossdesk::ScrollWheelAxis axis, const WheelCase& test) {
-  const auto event = crossdesk::CreatePixelScrollEvent(axis, test.steps);
+  const auto event = crossdesk::CreateWheelStepEvent(axis, test.steps, nullptr);
   if (!event) return false;
   const bool vertical = axis == crossdesk::ScrollWheelAxis::vertical;
   auto integer = [event](CGEventField field) {
@@ -46,7 +46,7 @@ bool CheckEvent(crossdesk::ScrollWheelAxis axis, const WheelCase& test) {
 
 bool CheckPointEvent(std::int32_t x, std::int32_t y, std::int64_t phase = 0,
                      std::int64_t momentum = 0) {
-  const auto event = crossdesk::CreatePointScrollEvent({x, y, phase, momentum});
+  const auto event = crossdesk::CreatePointScrollEvent({x, y, phase, momentum}, nullptr);
   if (!event) return false;
   const bool ok =
       CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous) == 1 &&
@@ -172,6 +172,7 @@ int main() {
     return 1;
   }
 #ifdef __APPLE__
+  // Inspect an unposted event independently of a logged-in HID session.
   if (!CheckPointEvent(0, 4, G::kChanged) || !CheckPointEvent(0, 9, 0, G::kMomentumContinue) ||
       !CheckPointEvent(0, 0, G::kMayBegin)) {
     std::cerr << "Unexpected point scroll phases\n";

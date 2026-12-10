@@ -13,6 +13,15 @@ APP_EXECUTABLE="$APP_BUNDLE/Contents/MacOS/CrossDesk"
 FRAMEWORKS_DIR="$APP_BUNDLE/Contents/Frameworks"
 INFO_PLIST="$APP_BUNDLE/Contents/Info.plist"
 
+if ! unreadable="$(find "${APP_BUNDLE}" \( ! -perm -o=r -o -type d ! -perm -o=x -o -perm -o=w \) -print -quit)"; then
+    echo "Cannot inspect bundle permissions" >&2
+    exit 1
+fi
+if [[ -n "${unreadable}" ]]; then
+    echo "Bundle entry other users cannot read or can write: ${unreadable}" >&2
+    exit 1
+fi
+
 if [[ ! -x "$APP_EXECUTABLE" ]]; then
     echo "Missing app executable: $APP_EXECUTABLE" >&2
     exit 1
@@ -70,29 +79,13 @@ verify_dependencies() {
     done < <(otool -L "$macho" | tail -n +2 | awk '{ print $1 }')
 }
 
-if ! unreadable="$(find "${APP_BUNDLE}" \( ! -perm -o=r -o -type d ! -perm -o=x -o -perm -o=w \) -print -quit)"; then
-    echo "Cannot inspect bundle permissions" >&2
+MICROPHONE_PACKAGE="$APP_BUNDLE/Contents/Resources/CrossDeskMicrophone.pkg"
+if ! pkgutil --payload-files "$MICROPHONE_PACKAGE" | awk '
+    /CrossDeskMicrophone[.]driver\/Contents\/MacOS\/CrossDeskMicrophone$/ { found = 1 }
+    END { exit(found ? 0 : 1) }'; then
+    echo "The built-in CrossDesk Microphone is missing from the application" >&2
     exit 1
 fi
-if [[ -n "${unreadable}" ]]; then
-    echo "Bundle entry other users cannot read or can write: ${unreadable}" >&2
-    exit 1
-fi
-
-DRIVER="${APP_BUNDLE}/Contents/Resources/CrossDeskMicrophone.driver"
-HELPER="${APP_BUNDLE}/Contents/MacOS/crossdesk_microphone_helper"
-if [[ ! -d "${DRIVER}" || ! -x "${HELPER}" || ! -x "${APP_BUNDLE}/Contents/Resources/microphone_component.sh" ]]; then
-    echo "Missing microphone component" >&2
-    exit 1
-fi
-if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${DRIVER}/Contents/Info.plist")" != cn.crossdesk.microphone.driver ]]; then
-    echo "Unexpected microphone driver identifier" >&2
-    exit 1
-fi
-lipo "${DRIVER}/Contents/MacOS/CrossDeskMicrophone" -verify_arch "${EXPECTED_ARCH}"
-lipo "${HELPER}" -verify_arch "${EXPECTED_ARCH}"
-codesign --verify --strict "${DRIVER}"
-codesign --verify --strict "${HELPER}"
 
 verify_dependencies "$APP_EXECUTABLE"
 UPDATER="$APP_BUNDLE/Contents/MacOS/crossdesk_updater"
@@ -186,8 +179,6 @@ if [[ "${CROSSDESK_MACOS_SIGN_IDENTITY:--}" != "-" ||
 
     verify_distribution_signature "$APP_BUNDLE"
     verify_distribution_signature "$UPDATER"
-    verify_distribution_signature "${DRIVER}"
-    verify_distribution_signature "${HELPER}"
     while IFS= read -r -d '' library; do
         verify_distribution_signature "$library"
     done < <(find "$FRAMEWORKS_DIR" -type f -name '*.dylib' -print0)

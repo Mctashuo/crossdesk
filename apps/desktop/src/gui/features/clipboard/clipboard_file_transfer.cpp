@@ -47,6 +47,26 @@ ClipboardFileTransfer::ClipboardFileTransfer(Send send, Begin begin, Offer offer
 
 ClipboardFileTransfer::~ClipboardFileTransfer() { Stop(); }
 
+bool ClipboardFileTransfer::IsRevocation(const std::string& packet) {
+  return packet.size() == kHeader && (packet[0] == kCancel || packet[0] == kReject);
+}
+
+void ClipboardFileTransfer::Revoke() {
+  std::lock_guard lock(mutex_);
+  if (stopping_) return;
+  RevokeLocked();
+}
+
+void ClipboardFileTransfer::RevokeLocked() {
+  ++generation_;
+  current_receive_token_ = 0;
+  copy_.reset();
+  packets_.clear();
+  queued_bytes_ = 0;
+  paste_ = 0;
+  wake_.notify_all();
+}
+
 void ClipboardFileTransfer::Stop() {
   std::lock_guard stop_lock(stop_mutex_);
   { std::lock_guard lock(mutex_); stopping_ = true; }
@@ -64,7 +84,13 @@ void ClipboardFileTransfer::Copy(std::vector<std::string> paths) {
 void ClipboardFileTransfer::Receive(const char* data, size_t size) {
   if (!data || size < kHeader || size > kFileChunkSize + 1024) return;
   std::lock_guard lock(mutex_);
-  if (stopping_ || queued_bytes_ + size > 4 * 1024 * 1024 || packets_.size() >= 256) return;
+  if (stopping_) return;
+  // A full window fits with room for headers and reverse-direction feedback.
+  // Withdraw the current transfers on overload instead of losing a wire chunk.
+  if (queued_bytes_ + size > 8 * 1024 * 1024 || packets_.size() >= 256) {
+    RevokeLocked();
+    if (static_cast<uint8_t>(data[0]) != kOffer) return;
+  }
   packets_.emplace_back(data, size);
   queued_bytes_ += size;
   wake_.notify_all();
@@ -88,6 +114,8 @@ void ClipboardFileTransfer::CancelReceive(uint32_t token) {
 }
 
 bool ClipboardFileTransfer::SendPacket(uint8_t type, uint32_t token, const char* data, size_t size) {
+  if (worker_generation_.load() != generation_.load() && type != kCancel && type != kReject)
+    return false;
   std::string packet(kHeader, '\0');
   packet[0] = static_cast<char>(type);
   for (int i = 0; i < 4; ++i) packet[i + 1] = static_cast<char>(token >> (i * 8));
@@ -161,7 +189,7 @@ void ClipboardFileTransfer::StartNext() {
   outgoing_ = std::make_unique<file_transfer::Session>(
       [this](const char*, const char* data, size_t size) {
         return SendPacket(kChunk, send_token_, data, size) ? 0 : -1;
-      }, file_transfer::Session::Progress{});
+      }, file_transfer::Session::Progress{}, file_transfer::Options{false, false, 0, true});
   if (!outgoing_->Start(PathFromUtf8(item.path), item.name, Clock::now(), item.id) ||
       outgoing_->Snapshot().total != item.size) {
     SendPacket(kFailed, send_token_); ResetOutgoing(file_transfer::Status::Failed);
@@ -204,7 +232,7 @@ void ClipboardFileTransfer::StartReceive(uint32_t token) {
         return SendPacket(kAck, receive_token_, bytes, length) ? 0 : -1;
       }, [this](const auto& name, double fraction, bool sending, const std::string& path) {
         if (!sending && fraction == 1 && !path.empty()) received_[completed_id_] = path;
-      }, file_transfer::Options{false, true, 1},
+      }, file_transfer::Options{false, true, 1, true},
       [this](const file_transfer::ReceiveState& state) {
         completed_id_ = state.id;
         if (!receiving_) return;
@@ -332,14 +360,28 @@ void ClipboardFileTransfer::Run() {
       std::optional<std::vector<std::string>> copy;
       uint32_t paste = 0;
       std::deque<uint32_t> cancellations;
+      uint64_t generation;
       {
         std::unique_lock lock(mutex_);
-        wake_.wait_for(lock, std::chrono::milliseconds(5),
-            [this] { return stopping_ || copy_.has_value() || !packets_.empty() || !cancellations_.empty() || paste_; });
+        wake_.wait_for(lock, std::chrono::milliseconds(5), [this] {
+          return stopping_ || generation_.load() != worker_generation_.load() ||
+                 copy_.has_value() || !packets_.empty() || !cancellations_.empty() || paste_;
+        });
         if (stopping_) break;
+        generation = generation_.load();
         packets.swap(packets_); queued_bytes_ = 0; copy.swap(copy_);
         cancellations.swap(cancellations_);
         paste = std::exchange(paste_, 0);
+      }
+      if (generation != worker_generation_.load()) {
+        StartCopy({});
+        if (offered_token_) SendPacket(kReject, offered_token_);
+        FinishReceive(file_transfer::ReceiveStatus::Cancelled);
+        ResetIncoming();
+        offered_.reset();
+        offered_token_ = 0;
+        current_receive_token_ = 0;
+        worker_generation_.store(generation);
       }
       if (copy) StartCopy(*copy);
       for (auto token : cancellations) {
@@ -353,9 +395,7 @@ void ClipboardFileTransfer::Run() {
       if (paste) StartReceive(paste);
       if (incoming_) incoming_->Pump();
       if (outgoing_) {
-        // Fill the engine's bounded ACK window without limiting throughput to
-        // one 64 KiB chunk per UI tick.
-        for (int i = 0; i < 16 && outgoing_->Pump(); ++i) {}
+        outgoing_->Pump();
         const auto state = outgoing_->Snapshot();
         ReportOutgoing();
         if (state.status == file_transfer::Status::Completed) StartNext();
