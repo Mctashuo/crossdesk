@@ -17,12 +17,17 @@ rule("crossdesk.about_resources")
             try {function() result = os.iorunv("git", table.join({"-C", directory}, args)) end}
             return result and result:trim() or ""
         end
-        local repository = "https://github.com/kunkundi/crossdesk"
+        -- Fork builds publish their sources in the fork, not upstream.
+        local repository = "https://github.com/Mctashuo/crossdesk"
         local revision = git(root, {"rev-parse", "HEAD"})
         local source = repository .. (revision ~= "" and "/tree/" .. revision or "")
         local mini_root = path.join(root, "deps/submodules/minirtc")
         local mini_revision = git(mini_root, {"rev-parse", "HEAD"})
-        local mini_source = "https://github.com/kunkundi/minirtc" ..
+        -- Follow .gitmodules so the link names the repository that holds the pinned commit.
+        local mini_repository = git(root, {"config", "-f", ".gitmodules", "--get",
+                                           "submodule.deps/submodules/minirtc.url"}):gsub("%.git$", "")
+        if mini_repository == "" then mini_repository = "https://github.com/Mctashuo/minirtc" end
+        local mini_source = mini_repository ..
             (mini_revision ~= "" and "/tree/" .. mini_revision or "")
         local catalog = json.decode(read("apps/ios/CrossDeskMobile/Resources/ThirdPartyLicenses.json"))
         local known = {}
