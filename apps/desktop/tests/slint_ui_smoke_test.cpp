@@ -927,15 +927,8 @@ int main() {
     return 8;
   }
   window->set_update_available(true);
-  if (!window->get_update_open()) {
-    std::cerr << "Finding an update must automatically open the update dialog\n";
-    return 8;
-  }
-  // The Later button closes the dialog by assigning update-open = false.
-  window->set_update_open(false);
-  window->set_update_available(true);
   if (window->get_update_open() || !window->get_update_available()) {
-    std::cerr << "Repeated checks must preserve dismissal and the update badge\n";
+    std::cerr << "Fork builds must not open the update dialog automatically\n";
     return 8;
   }
   bool update_check_requested = false;
@@ -952,20 +945,20 @@ int main() {
   window->set_update_available(false);
   window->set_update_available(true);
   if (window->get_update_open()) {
-    std::cerr << "A dismissed update dialog must stay closed during this launch\n";
+    std::cerr << "Repeated checks must not open the update dialog\n";
     return 8;
   }
   window->set_update_open(true);
   if (!window->get_update_open()) {
-    std::cerr << "Update details must still be available after dismissal\n";
+    std::cerr << "Update details must still open on request\n";
     return 8;
   }
   window->set_update_open(false);
   {
     auto next_launch = crossdesk::ui::MainWindow::create();
     next_launch->set_update_available(true);
-    if (!next_launch->get_update_open()) {
-      std::cerr << "A new launch must show the available update again\n";
+    if (next_launch->get_update_open()) {
+      std::cerr << "A new launch must not open the update dialog automatically\n";
       return 8;
     }
   }

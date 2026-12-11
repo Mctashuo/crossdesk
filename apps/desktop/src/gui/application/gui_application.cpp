@@ -3311,10 +3311,6 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     window->set_sensitivity_error("");
     SyncMacosModifierSwapSetting();
   });
-  stream->on_dismiss_remote_update([&view] {
-    std::lock_guard lock(view.session->remote_version_mutex_);
-    view.session->remote_update_dismissed_ = true;
-  });
   const auto close_window = [this, &view] {
     const auto& props = view.session;
     if (props->wall_managed_) {
@@ -4177,14 +4173,6 @@ void GuiApplication::PollUpdateCheck() {
   release_notes_ = info.release_notes;
   release_date_ = info.release_date;
   update_available_ = update_checker_->update_available();
-  // Dismissing or skipping replaces the dialog's Slint binding. Open it again
-  // when a different release is published while the client keeps running.
-  std::string release = UpdateChecker::ReleaseKey(info);
-  if (!offered_release_.empty() && offered_release_ != release &&
-      update_available_ && !update_checker_->update_skipped()) {
-    ui_->main->set_update_open(true);
-  }
-  offered_release_ = std::move(release);
   std::vector<ui::ReleaseNoteBlock> blocks;
   for (const auto& parsed : release_notes_text::Parse(release_notes_)) {
     ui::ReleaseNoteBlock block;
@@ -4968,8 +4956,6 @@ void GuiApplication::SyncMainWindow() {
     main->set_server_restarting(IdConnectionsAllowed() && server_restarting);
     main->set_signal_tls_error(signal_status_ ==
                                     MiniRtcSignalStatus::MiniRtcSignalTlsCertError);
-    // Set before availability so the dialog binding never sees a skipped
-    // release as a new one.
     main->set_update_skipped(update_checker_->update_skipped());
     main->set_update_available(update_available_);
     switch (update_checker_->status()) {
@@ -6222,7 +6208,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   std::optional<bool> lock_policy;
   bool other_controllers = false;
   bool lock_pending = false;
-  bool remote_update_available = false;
   std::optional<bool> remote_service_available;
   bool wayland_share_ended = false;
   std::string remote_version;
@@ -6237,13 +6222,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     remote_service_available = props->remote_service_available_;
     if (props->net_traffic_stats_button_pressed_) remote_version = props->remote_app_version_;
     wayland_share_ended = props->wayland_share_ended_;
-    // Wait for host_info: a version still in transit is not a legacy peer.
-    if (props->remote_host_info_received_ && !props->remote_update_dismissed_) {
-      remote_update_available = props->remote_app_version_.empty() ||
-          (update_checker_->latest() &&
-           AvailableAppUpdate(props->remote_app_version_,
-                              *update_checker_->latest()).has_value());
-    }
   }
   stream->set_automatic_disconnect_lock(lock_policy == true);
   stream->set_manual_disconnect_lock(lock_policy == false && !props->view_only_);
@@ -6257,7 +6235,6 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_disconnect_lock_failed(true);
     stream->invoke_open_disconnect_menu();
   }
-  stream->set_remote_update_visible(remote_update_available);
 #ifndef __OHOS__
   const bool game_mouse_available = visible && props->relative_mouse_supported_ &&
       props->control_mouse_ && !props->view_only_ &&

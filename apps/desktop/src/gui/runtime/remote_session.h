@@ -269,7 +269,6 @@ struct RemoteSession {
   std::optional<bool> remote_service_available_;
   // Retain history metadata after disconnect resets the live capabilities.
   HostPlatform recent_platform_ = HostPlatform::Unknown;
-  bool remote_update_dismissed_ = false;
   std::mutex video_settings_mutex_;
   ConfirmedVideoFrameRate confirmed_frame_rate_;
   // Requested and confirmed settings for this remote session only.

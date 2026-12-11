@@ -949,8 +949,8 @@ export component MainWindow inherits Window {
     callback read-all-announcements;
     callback load-more-announcements;
     in property <bool> update-available: false;
-    // The available release is one the user chose to skip: no automatic
-    // dialog or status bar badge until a newer release is published.
+    // The available release is one the user chose to skip: no status bar
+    // badge until a newer release is published.
     in property <bool> update-skipped: false;
     in property <bool> update-install-available: false;
     in property <bool> update-install-busy: false;
@@ -1223,9 +1223,9 @@ export component MainWindow inherits Window {
         && root.offline-warning == "" && root.untrusted-target == "" && root.lan-access-warning == "";
     out property <bool> can-show-release-welcome: !root.release-welcome-open
         && root.main-unobstructed;
-    // Follow the first available update. Dismissing the dialog replaces this
-    // binding; the application reopens it only for a different release.
-    in-out property <bool> update-open: root.update-available && !root.update-skipped;
+    // Fork builds never open the update dialog by themselves: an upstream
+    // release would replace the fork. The badge and About page still open it.
+    in-out property <bool> update-open: false;
     private property <bool> update-dialog-visible:
         root.update-open && root.update-available
         && !root.release-welcome-pending && !root.release-welcome-open;

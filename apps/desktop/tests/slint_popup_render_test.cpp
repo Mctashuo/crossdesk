@@ -327,6 +327,8 @@ bool VerifyUpdateRecovery(RenderTestPlatform& platform) {
   main->window().set_size(slint::LogicalSize({width, height}));
   main->set_update_available(true);
   main->set_update_install_available(true);
+  // Fork builds open the dialog only on request.
+  main->set_update_open(true);
   main->set_latest_version("v2.0.0");
   int install_requests = 0, manual_downloads = 0;
   main->on_open_download([&] { ++install_requests; main->set_update_confirm_open(true); });

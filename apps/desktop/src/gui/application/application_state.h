@@ -43,7 +43,6 @@ struct InteractionState {
 
 struct UpdateState {
   bool update_available_ = false;
-  std::string offered_release_;
   std::string latest_version_;
   std::string release_name_;
   std::string release_notes_;

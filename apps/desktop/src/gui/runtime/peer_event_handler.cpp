@@ -542,7 +542,6 @@ void PeerEventHandler::DispatchConnectionStatus(MiniRtcConnectionStatus status,
           props->remote_app_version_.clear();
           props->remote_platform_ = HostPlatform::Unknown;
           props->modifier_swap_ = {};
-          props->remote_update_dismissed_ = false;
         }
         props->net_traffic_stats_.Reset();
         props->received_video_stats_.Reset();
