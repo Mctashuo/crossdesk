@@ -240,7 +240,7 @@ int main() {
   // Reset drops a previous remap.
   ok &= ExpectFlagsChanged("Remapped key down before reset", capturer,
                            forwarded, kVK_RightCommand, ctrl, {{0x5C, true}});
-  capturer.ReleaseCapturedKeys(0);
+  capturer.ReleaseCapturedKeys(0, 0);
   ok &= ExpectFlagsChanged("Right Control after reset", capturer, forwarded,
                            kVK_RightControl, ctrl, {{0xA3, true}});
   ok &= ExpectFlagsChanged("Right Control up after reset", capturer, forwarded,

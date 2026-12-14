@@ -23,14 +23,17 @@ struct PreciseScroll {
 // false for a physical wheel or outside a scroll event.
 bool CurrentPreciseScroll(PreciseScroll* scroll);
 
-// Gives a titled AppKit window an opaque white backing, preserving its resize
+enum class ThemePreference;
+void SetMacApplicationTheme(ThemePreference preference);
+
+// Gives a titled AppKit window an opaque backing, preserving its resize
 // and fullscreen behavior. Returns false until its native window is ready.
-bool ConfigureWhiteWindowChrome(void* slint_view);
+bool ConfigureOpaqueWindowChrome(void* slint_view);
 // Centers the complete AppKit window frame in its screen's usable area.
 // Returns false until its native window and screen are ready.
 bool CenterNativeWindowOnScreen(void* slint_view);
 
-// Configures the connection or DeskHub window with a white native titlebar.
+// Configures the connection or DeskHub window with a native titlebar.
 // Only DeskHub is resizable. |slint_view| is its AppKit NSView*.
 // Returns false while the native window or its titlebar controls are not ready.
 bool ConfigureMainWindowChrome(void* slint_view, bool gallery = false);

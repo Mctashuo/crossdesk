@@ -7,6 +7,7 @@
 #ifndef _MOUSE_CONTROLLER_H_
 #define _MOUSE_CONTROLLER_H_
 
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -33,7 +34,7 @@ class PlatformMouseController final : public MouseController {
   int Destroy() override;
   int SendMouseCommand(RemoteAction remote_action, int display_index,
                        uint64_t modifier_flags = 0) override;
-  unsigned ReleasePressedButtons(unsigned mask = 7) override;
+  unsigned ReleasePressedButtons(unsigned mask = kAllMouseButtons) override;
   void UpdateDisplayInfoList(
       const std::vector<DisplayInfo>& display_info_list) override;
 
@@ -56,12 +57,9 @@ class PlatformMouseController final : public MouseController {
   void WatchScrollGesture();
 
   std::vector<DisplayInfo> display_info_list_;
-  bool left_dragging_ = false;
-  bool right_dragging_ = false;
   unsigned pressed_buttons_ = 0;
-  ClickTracker left_click_tracker_;
-  ClickTracker right_click_tracker_;
-  ClickTracker middle_click_tracker_;
+  int last_pointer_x_ = 0, last_pointer_y_ = 0;
+  std::array<ClickTracker, kMouseButtonCount> click_trackers_{};
   // Scroll state is shared with the gesture watchdog.
   std::mutex scroll_mutex_;
   std::condition_variable scroll_changed_;
