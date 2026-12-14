@@ -23,11 +23,7 @@ rule("crossdesk.about_resources")
         local source = repository .. (revision ~= "" and "/tree/" .. revision or "")
         local mini_root = path.join(root, "deps/submodules/minirtc")
         local mini_revision = git(mini_root, {"rev-parse", "HEAD"})
-        -- Follow .gitmodules so the link names the repository that holds the pinned commit.
-        local mini_repository = git(root, {"config", "-f", ".gitmodules", "--get",
-                                           "submodule.deps/submodules/minirtc.url"}):gsub("%.git$", "")
-        if mini_repository == "" then mini_repository = "https://github.com/Mctashuo/minirtc" end
-        local mini_source = mini_repository ..
+        local mini_source = "https://github.com/kunkundi/minirtc" ..
             (mini_revision ~= "" and "/tree/" .. mini_revision or "")
         local catalog = json.decode(read("apps/ios/CrossDeskMobile/Resources/ThirdPartyLicenses.json"))
         local known = {}
