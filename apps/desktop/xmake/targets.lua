@@ -421,6 +421,15 @@ function setup_targets()
         add_deps("config_center", "minirtc")
         add_files("apps/desktop/tests/config_center_test.cpp")
 
+    target("remote_display_settings_store_test")
+        set_kind("binary")
+        set_languages("c++20")
+        set_default(false)
+        add_deps("crossdesk_wire", "private_file")
+        add_includedirs("apps/desktop/src")
+        add_files("apps/desktop/src/gui/features/settings/remote_display_settings_store.cpp",
+                  "apps/desktop/tests/remote_display_settings_store_test.cpp")
+
     target("privacy")
         set_kind("object")
         add_deps("rd_log", "crossdesk_wire")

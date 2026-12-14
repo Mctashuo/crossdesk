@@ -404,7 +404,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
         if (id != props->initial_video_settings_request_) {
           props->video_settings_save_failed_ =
               !runtime->remote_display_settings_.RememberVideoSettings(
-                  props->device_preference_key_, remote_action.vs);
+                  props->device_preference_key_, remote_action.vs,
+                  props->video_bitrate_limit_supported_);
           if (props->video_settings_save_failed_)
             LOG_WARN("Could not save remote video settings");
         }

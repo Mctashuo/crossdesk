@@ -15,8 +15,27 @@ constexpr std::uintmax_t kMaxStoreBytes = 8 * 1024 * 1024;
 bool RemoteDisplaySettingsStore::Load(const std::filesystem::path &path) {
   std::lock_guard lock(mutex_);
   path_ = path;
+  bitrate_limits_path_ = path.parent_path() / "remote_video_bitrate_limits.json";
   resolutions_.clear();
   video_.clear();
+  bitrate_limits_.clear();
+  try {
+    if (std::filesystem::exists(bitrate_limits_path_) &&
+        std::filesystem::file_size(bitrate_limits_path_) <= kMaxStoreBytes) {
+      std::ifstream input(bitrate_limits_path_, std::ios::binary);
+      const auto json = nlohmann::json::parse(input, nullptr, false);
+      if (json.is_object() && json.value("version", 0) == 1 &&
+          json.contains("devices") && json.at("devices").is_object()) {
+        for (const auto &[device, value] : json.at("devices").items()) {
+          if (!device.empty() && value.is_number_integer() &&
+              value.get<int64_t>() > 0 && IsVideoBitrateLimit(value.get<int64_t>()))
+            bitrate_limits_.emplace(device, value.get<int>());
+        }
+      }
+    }
+  } catch (const std::exception &) {
+    bitrate_limits_.clear();
+  }
   try {
     if (!std::filesystem::exists(path_)) return true;
     if (std::filesystem::file_size(path_) > kMaxStoreBytes) return false;
@@ -32,18 +51,12 @@ bool RemoteDisplaySettingsStore::Load(const std::filesystem::path &path) {
     const auto video = json.find("video_settings");
     if (video != json.end() && video->is_object()) {
       for (const auto &[device, value] : video->items()) {
-        // [quality, frame rate, preference] with an optional bitrate ceiling.
-        if (device.empty() || !value.is_array() || value.size() < 3 || value.size() > 4 ||
-            !std::all_of(value.begin(), value.begin() + 3, [](const auto &v) {
+        if (device.empty() || !value.is_array() || value.size() != 3 ||
+            !std::all_of(value.begin(), value.end(), [](const auto &v) {
               return v.is_number_integer() && v >= 0 && v <= kVideoFrameRates.back();
             })) continue;
-        VideoSettings settings{value[0].get<int>(), value[1].get<int>(),
-                               value[2].get<int>()};
-        if (value.size() == 4) {
-          if (!value[3].is_number_integer() || !IsVideoBitrateLimit(value[3].get<int64_t>()))
-            continue;
-          settings.max_bitrate_bps = value[3].get<int>();
-        }
+        const VideoSettings settings{value[0].get<int>(), value[1].get<int>(),
+                                     value[2].get<int>()};
         if (ValidVideoSettings(settings)) video_.emplace(device, settings);
       }
     }
@@ -89,23 +102,34 @@ std::optional<VideoSettings> RemoteDisplaySettingsStore::GetVideoSettings(
   std::lock_guard lock(mutex_);
   const auto it = video_.find(device);
   if (it == video_.end()) return {};
-  return it->second;
+  auto settings = it->second;
+  const auto limit = bitrate_limits_.find(device);
+  if (limit != bitrate_limits_.end()) settings.max_bitrate_bps = limit->second;
+  return settings;
 }
 
 bool RemoteDisplaySettingsStore::RememberVideoSettings(
-    const std::string &device, const VideoSettings &settings) {
+    const std::string &device, const VideoSettings &settings, bool remember_bitrate_limit) {
   if (device.empty() || !ValidVideoSettings(settings)) return false;
   std::lock_guard lock(mutex_);
   const auto it = video_.find(device);
-  if (it != video_.end() && it->second.quality == settings.quality &&
-      it->second.frame_rate == settings.frame_rate &&
-      it->second.preference == settings.preference &&
-      it->second.max_bitrate_bps == settings.max_bitrate_bps) return true;
-  auto updated = video_;
-  updated[device] = {settings.quality, settings.frame_rate, settings.preference};
-  updated[device].max_bitrate_bps = settings.max_bitrate_bps;
-  if (!Save(resolutions_, updated)) return false;
-  video_ = std::move(updated);
+  if (it == video_.end() || it->second.quality != settings.quality ||
+      it->second.frame_rate != settings.frame_rate ||
+      it->second.preference != settings.preference) {
+    auto updated = video_;
+    updated[device] = {settings.quality, settings.frame_rate, settings.preference};
+    if (!Save(resolutions_, updated)) return false;
+    video_ = std::move(updated);
+  }
+  if (!remember_bitrate_limit) return true;
+  const auto limit = bitrate_limits_.find(device);
+  const int saved = limit == bitrate_limits_.end() ? 0 : limit->second;
+  if (saved == settings.max_bitrate_bps) return true;
+  auto limits = bitrate_limits_;
+  if (settings.max_bitrate_bps > 0) limits[device] = settings.max_bitrate_bps;
+  else limits.erase(device);
+  if (!SaveBitrateLimits(limits)) return false;
+  bitrate_limits_ = std::move(limits);
   return true;
 }
 
@@ -116,16 +140,27 @@ bool RemoteDisplaySettingsStore::Save(const Resolutions &resolutions,
     nlohmann::json json{{"version", 1}, {"devices", nlohmann::json::object()}};
     for (const auto &[id, saved] : resolutions)
       json["devices"][id] = DisplayResolutionPreferencesJson(saved);
-    for (const auto &[id, settings] : video) {
-      auto &saved = json["video_settings"][id];
-      saved = {settings.quality, settings.frame_rate, settings.preference};
-      // Older builds accept exactly three values; add the ceiling only when set.
-      if (settings.max_bitrate_bps > 0) saved.push_back(settings.max_bitrate_bps);
-    }
+    for (const auto &[id, settings] : video)
+      json["video_settings"][id] = {settings.quality, settings.frame_rate, settings.preference};
     const auto text = json.dump(2);
     if (text.size() > kMaxStoreBytes) return false;
     private_file::EnsureDirectory(path_.parent_path());
     private_file::Write(path_, text);
+    return true;
+  } catch (const std::exception &) {
+    return false;
+  }
+}
+
+bool RemoteDisplaySettingsStore::SaveBitrateLimits(const BitrateLimits &limits) const {
+  if (bitrate_limits_path_.empty()) return false;
+  try {
+    nlohmann::json json{{"version", 1}, {"devices", nlohmann::json::object()}};
+    for (const auto &[id, bps] : limits) json["devices"][id] = bps;
+    const auto text = json.dump(2);
+    if (text.size() > kMaxStoreBytes) return false;
+    private_file::EnsureDirectory(bitrate_limits_path_.parent_path());
+    private_file::Write(bitrate_limits_path_, text);
     return true;
   } catch (const std::exception &) {
     return false;

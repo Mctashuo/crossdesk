@@ -24,17 +24,26 @@ public:
                           const DisplayResolutionPreference &preference);
 
   std::optional<VideoSettings> GetVideoSettings(const std::string &device) const;
-  bool RememberVideoSettings(const std::string &device, const VideoSettings &settings);
+  // Keeps the saved bitrate ceiling unless remember_bitrate_limit is set, so a
+  // host that cannot apply one does not erase it.
+  bool RememberVideoSettings(const std::string &device, const VideoSettings &settings,
+                             bool remember_bitrate_limit);
 
 private:
   using Resolutions = std::map<std::string, std::vector<DisplayResolutionPreference>>;
   using VideoPreferences = std::map<std::string, VideoSettings>;
+  using BitrateLimits = std::map<std::string, int>;
   bool Save(const Resolutions &resolutions, const VideoPreferences &video) const;
+  bool SaveBitrateLimits(const BitrateLimits &limits) const;
 
   mutable std::mutex mutex_;
   std::filesystem::path path_;
+  // Builds that predate bitrate ceilings rewrite path_ with only the fields
+  // they know, so the ceilings live in a file those builds never touch.
+  std::filesystem::path bitrate_limits_path_;
   Resolutions resolutions_;
   VideoPreferences video_;
+  BitrateLimits bitrate_limits_;
 };
 
 } // namespace crossdesk
