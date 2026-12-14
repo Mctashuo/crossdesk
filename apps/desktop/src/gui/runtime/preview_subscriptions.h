@@ -43,6 +43,18 @@ public:
     std::lock_guard lock(mutex_);
     frame_rates_[id] = fps;
   }
+  // The controller's own video settings ceiling, kept apart from a preview
+  // subscription's share so neither request overwrites the other.
+  void SetSessionBitrateLimit(const std::string& id, int bps) {
+    std::lock_guard lock(mutex_);
+    if (bps > 0) session_bitrate_limits_[id] = bps;
+    else session_bitrate_limits_.erase(id);
+  }
+  int SessionBitrateLimit(const std::string& id) {
+    std::lock_guard lock(mutex_);
+    const auto found = session_bitrate_limits_.find(id);
+    return found == session_bitrate_limits_.end() ? 0 : found->second;
+  }
   // Share the highest interactive request. Legacy controllers expect 60 FPS.
   int CaptureFrameRate(const std::vector<std::string>& connected) {
     std::lock_guard lock(mutex_);
@@ -111,6 +123,7 @@ public:
     states_.erase(id);
     frame_rates_.erase(id);
     legacy_audio_.erase(id);
+    session_bitrate_limits_.erase(id);
   }
 
 private:
@@ -123,6 +136,7 @@ private:
   std::unordered_map<std::string, bool> legacy_audio_;
   std::unordered_map<std::string, State> states_;
   std::unordered_map<std::string, int> frame_rates_;
+  std::unordered_map<std::string, int> session_bitrate_limits_;
 };
 } // namespace crossdesk
 

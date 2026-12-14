@@ -130,6 +130,7 @@ struct RemoteSession {
   std::atomic<bool> high_frame_rate_supported_{false};
   std::atomic<bool> preview_fps15_supported_{false};
   std::atomic<bool> preview_bandwidth_supported_{false};
+  std::atomic<bool> video_bitrate_limit_supported_{false};
   std::atomic<bool> preview_needs_sync_{true};
   uint32_t preview_request_ = 0;
   PreviewSubscription preview_requested_;

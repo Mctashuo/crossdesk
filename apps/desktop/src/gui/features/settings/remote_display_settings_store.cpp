@@ -32,12 +32,18 @@ bool RemoteDisplaySettingsStore::Load(const std::filesystem::path &path) {
     const auto video = json.find("video_settings");
     if (video != json.end() && video->is_object()) {
       for (const auto &[device, value] : video->items()) {
-        if (device.empty() || !value.is_array() || value.size() != 3 ||
-            !std::all_of(value.begin(), value.end(), [](const auto &v) {
+        // [quality, frame rate, preference] with an optional bitrate ceiling.
+        if (device.empty() || !value.is_array() || value.size() < 3 || value.size() > 4 ||
+            !std::all_of(value.begin(), value.begin() + 3, [](const auto &v) {
               return v.is_number_integer() && v >= 0 && v <= kVideoFrameRates.back();
             })) continue;
-        const VideoSettings settings{value[0].get<int>(), value[1].get<int>(),
-                                     value[2].get<int>()};
+        VideoSettings settings{value[0].get<int>(), value[1].get<int>(),
+                               value[2].get<int>()};
+        if (value.size() == 4) {
+          if (!value[3].is_number_integer() || !IsVideoBitrateLimit(value[3].get<int64_t>()))
+            continue;
+          settings.max_bitrate_bps = value[3].get<int>();
+        }
         if (ValidVideoSettings(settings)) video_.emplace(device, settings);
       }
     }
@@ -93,9 +99,11 @@ bool RemoteDisplaySettingsStore::RememberVideoSettings(
   const auto it = video_.find(device);
   if (it != video_.end() && it->second.quality == settings.quality &&
       it->second.frame_rate == settings.frame_rate &&
-      it->second.preference == settings.preference) return true;
+      it->second.preference == settings.preference &&
+      it->second.max_bitrate_bps == settings.max_bitrate_bps) return true;
   auto updated = video_;
   updated[device] = {settings.quality, settings.frame_rate, settings.preference};
+  updated[device].max_bitrate_bps = settings.max_bitrate_bps;
   if (!Save(resolutions_, updated)) return false;
   video_ = std::move(updated);
   return true;
@@ -108,8 +116,12 @@ bool RemoteDisplaySettingsStore::Save(const Resolutions &resolutions,
     nlohmann::json json{{"version", 1}, {"devices", nlohmann::json::object()}};
     for (const auto &[id, saved] : resolutions)
       json["devices"][id] = DisplayResolutionPreferencesJson(saved);
-    for (const auto &[id, settings] : video)
-      json["video_settings"][id] = {settings.quality, settings.frame_rate, settings.preference};
+    for (const auto &[id, settings] : video) {
+      auto &saved = json["video_settings"][id];
+      saved = {settings.quality, settings.frame_rate, settings.preference};
+      // Older builds accept exactly three values; add the ceiling only when set.
+      if (settings.max_bitrate_bps > 0) saved.push_back(settings.max_bitrate_bps);
+    }
     const auto text = json.dump(2);
     if (text.size() > kMaxStoreBytes) return false;
     private_file::EnsureDirectory(path_.parent_path());

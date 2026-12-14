@@ -16,6 +16,7 @@
 
 #include <remote_cursor_shape.h>
 #include <video_frame_rates.h>
+#include <video_bitrate_limits.h>
 #include <display_resolution.h>
 
 namespace crossdesk {
@@ -260,6 +261,7 @@ struct HostInfo {
   bool supports_deskhub_resolution;
   bool supports_deskhub_fps15;
   bool supports_deskhub_bandwidth;
+  bool supports_video_bitrate_limit;
   // Optional; legacy peers keep the original single-file transfer UI.
   bool supports_file_browser;
   bool supports_file_drag_out;
@@ -309,6 +311,9 @@ struct VideoSettings {
   int preference;  // 0: frame rate, 1: quality, 2: balanced
   uint32_t request_id;
   bool accepted;  // Only meaningful in video_settings_status.
+  // One of kVideoBitrateLimitsBps; 0 means no ceiling. Hosts without
+  // supports_video_bitrate_limit ignore it and echo 0.
+  int max_bitrate_bps;
 };
 
 struct VideoCodecStatus {
@@ -320,7 +325,8 @@ struct VideoCodecStatus {
 inline bool ValidVideoSettings(const VideoSettings& settings) {
   return settings.quality >= 0 && settings.quality <= 2 &&
          IsVideoFrameRate(settings.frame_rate) &&
-         settings.preference >= 0 && settings.preference <= 2;
+         settings.preference >= 0 && settings.preference <= 2 &&
+         IsVideoBitrateLimit(settings.max_bitrate_bps);
 }
 
 inline constexpr std::size_t kMaxTextInputBytes = 16 * 1024;

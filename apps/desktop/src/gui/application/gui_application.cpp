@@ -3611,7 +3611,7 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     SetStreamKeyboardFocus(view, true);
   });
   stream->on_change_video_settings([&view](int quality, int frame_rate_index,
-                                          int preference) {
+                                          int preference, int bitrate_limit_index) {
     const auto& props = view.session;
     if (!props->peer_ ||
         props->connection_status_.load() != MiniRtcConnectionConnected)
@@ -3620,6 +3620,9 @@ void GuiApplication::BindStreamCallbacks(StreamView& view) {
     action.type = ControlType::video_settings;
     if (frame_rate_index < 0 || frame_rate_index >= int(kVideoFrameRates.size())) return;
     action.vs = {quality, kVideoFrameRates[frame_rate_index], preference};
+    if (bitrate_limit_index < 0 || bitrate_limit_index >= int(kVideoBitrateLimitsBps.size())) return;
+    if (props->video_bitrate_limit_supported_)
+      action.vs.max_bitrate_bps = kVideoBitrateLimitsBps[bitrate_limit_index];
     if (!ValidVideoSettings(action.vs) ||
         (action.vs.frame_rate > 60 && !props->high_frame_rate_supported_))
       return;
@@ -6614,6 +6617,11 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     stream->set_frame_rate_index(int(std::find(kVideoFrameRates.begin(), kVideoFrameRates.end(),
         props->video_settings_.frame_rate) - kVideoFrameRates.begin()));
     stream->set_adaptation_policy_index(props->video_settings_.preference);
+    stream->set_bandwidth_limit_visible(props->video_bitrate_limit_supported_);
+    const auto bitrate_limit = std::find(kVideoBitrateLimitsBps.begin(),
+        kVideoBitrateLimitsBps.end(), props->video_settings_.max_bitrate_bps);
+    stream->set_bandwidth_limit_index(bitrate_limit == kVideoBitrateLimitsBps.end()
+        ? 0 : int(bitrate_limit - kVideoBitrateLimitsBps.begin()));
   }
   view.ObserveWindowState();
   stream->set_stats_visible(props->net_traffic_stats_button_pressed_);

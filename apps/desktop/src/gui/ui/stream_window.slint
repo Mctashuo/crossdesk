@@ -54,6 +54,8 @@ export global StreamStrings {
     in-out property <string> priority-frame-rate: "Frame rate";
     in-out property <string> priority-quality: "Quality";
     in-out property <string> priority-balanced: "Balanced";
+    in-out property <string> bandwidth-limit: "Bandwidth limit";
+    in-out property <[string]> bandwidth-limit-options: ["Unlimited"];
 
     in-out property <string> open-display-window: "Open in separate window";
     in-out property <string> cannot-open-display-window: "This display cannot be opened in a separate window.";
@@ -1110,12 +1112,14 @@ export component StreamWindow inherits Window {
     in property <bool> video-settings-enabled: false;
     in property <string> video-settings-feedback: "";
     in-out property <int> video-quality-index: 2;
+    in property <bool> bandwidth-limit-visible: false;
+    in-out property <int> bandwidth-limit-index: 0;
     in property <bool> high-frame-rate-supported;
     private property <[string]> standard-frame-rates: ["30 fps", "60 fps"];
     private property <[string]> all-frame-rates: ["30 fps", "60 fps", "120 fps", "144 fps"];
     in-out property <int> frame-rate-index: 1;
     in-out property <int> adaptation-policy-index: 1;
-    callback change-video-settings(int, int, int);
+    callback change-video-settings(int, int, int, int);
     in-out property <float> mouse-sensitivity-percent: 100;
     in-out property <float> wheel-sensitivity-percent: 100;
     in property <string> sensitivity-error;
@@ -1307,7 +1311,8 @@ export component StreamWindow inherits Window {
         + 2 * (18px + 4px + 27px + 8px) + (root.sensitivity-error == "" ? 0px : 28px)
         + (root.swap-macos-ctrl-cmd-visible ? 2 : 1) * 36px
         + (root.global-keyboard-hook-visible ? 36px : 0px)
-        + (root.remote-resolution-visible ? 57px + (root.remote-resolution-feedback == "" ? 0px : 32px) : 0px);
+        + (root.remote-resolution-visible ? 57px + (root.remote-resolution-feedback == "" ? 0px : 32px) : 0px)
+        + (root.bandwidth-limit-visible ? 57px : 0px);
     private property <length> video-menu-height: min(root.settings-content-height,
         max(control.y, video.height - control.y - root.control-toolbar-height) - root.control-panel-gap);
     private property <length> video-menu-x: min(max(4px, control.x + video-button.x), video.width - root.video-menu-width - 4px);
@@ -2733,18 +2738,33 @@ export component StreamWindow inherits Window {
                             label: StreamStrings.video-quality;
                             options: [StreamStrings.quality-low, StreamStrings.quality-medium, StreamStrings.quality-high];
                             selected: root.video-quality-index; enabled: root.video-settings-enabled;
-                            choose(index) => { root.change-video-settings(index, root.frame-rate-index, root.adaptation-policy-index); }
+                            choose(index) => { root.change-video-settings(index, root.frame-rate-index, root.adaptation-policy-index, root.bandwidth-limit-index); }
                         }
                         VideoSettingRow {
                             label: StreamStrings.frame-rate; options: root.high-frame-rate-supported ? root.all-frame-rates : root.standard-frame-rates;
                             selected: root.frame-rate-index; enabled: root.video-settings-enabled;
-                            choose(index) => { root.change-video-settings(root.video-quality-index, index, root.adaptation-policy-index); }
+                            choose(index) => { root.change-video-settings(root.video-quality-index, index, root.adaptation-policy-index, root.bandwidth-limit-index); }
                         }
                         VideoSettingRow {
                             label: StreamStrings.adaptation-policy;
                             options: [StreamStrings.priority-frame-rate, StreamStrings.priority-quality, StreamStrings.priority-balanced];
                             selected: root.adaptation-policy-index; enabled: root.video-settings-enabled;
-                            choose(index) => { root.change-video-settings(root.video-quality-index, root.frame-rate-index, index); }
+                            choose(index) => { root.change-video-settings(root.video-quality-index, root.frame-rate-index, index, root.bandwidth-limit-index); }
+                        }
+                        if root.bandwidth-limit-visible: VerticalLayout {
+                            spacing: 4px;
+                            Text { text: StreamStrings.bandwidth-limit; color: UiTheme.secondary-text(#5c626c); font-size: 11px; height: 18px; }
+                            SettingsSelect {
+                                height: 27px;
+                                width: parent.width;
+                                maximum-popup-height: 240px;
+                                model: StreamStrings.bandwidth-limit-options;
+                                current-index <=> root.bandwidth-limit-index;
+                                enabled: root.video-settings-enabled;
+                                selected(index) => {
+                                    root.change-video-settings(root.video-quality-index, root.frame-rate-index, root.adaptation-policy-index, index);
+                                }
+                            }
                         }
                         if !root.video-settings-enabled || root.video-settings-feedback != "": Text {
                             text: root.video-settings-enabled ? root.video-settings-feedback : StreamStrings.video-settings-unavailable; wrap: word-wrap;

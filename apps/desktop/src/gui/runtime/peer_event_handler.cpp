@@ -594,6 +594,7 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
         props->preview_fps15_supported_ = false;
         props->high_frame_rate_supported_ = false;
         props->preview_bandwidth_supported_ = false;
+        props->video_bitrate_limit_supported_ = false;
         props->preview_needs_sync_ = true;
         props->audio_allowed_ = false;
         props->microphone_supported_ = false;
@@ -855,6 +856,7 @@ nlohmann::json GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_deskhub_resolution = true;
   action.i.supports_deskhub_fps15 = true;
   action.i.supports_deskhub_bandwidth = true;
+  action.i.supports_video_bitrate_limit = true;
   action.i.supports_file_browser = UserSessionFeaturesAvailable();
   action.i.supports_chunked_clipboard_text = UserSessionFeaturesAvailable();
   action.i.supports_clipboard_write_ack = SupportsClipboardWriteAck();

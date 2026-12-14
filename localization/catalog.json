@@ -18675,6 +18675,34 @@
       "pt-BR": "Seleção: {0}",
       "tr": "{0} seçildi",
       "he": "נבחרו {0}"
+    },
+    "带宽上限": {
+      "zh-Hans": "带宽上限",
+      "en": "Bandwidth limit",
+      "ru": "Ограничение битрейта",
+      "zh-Hant": "頻寬上限",
+      "ja": "帯域幅の上限",
+      "ko": "대역폭 상한",
+      "de": "Bandbreitenlimit",
+      "fr": "Limite de bande passante",
+      "es": "Límite de ancho de banda",
+      "pt-BR": "Limite de largura de banda",
+      "tr": "Bant genişliği sınırı",
+      "he": "מגבלת רוחב פס"
+    },
+    "不限制": {
+      "zh-Hans": "不限制",
+      "en": "Unlimited",
+      "ru": "Без ограничений",
+      "zh-Hant": "不限制",
+      "ja": "制限なし",
+      "ko": "제한 없음",
+      "de": "Unbegrenzt",
+      "fr": "Illimitée",
+      "es": "Sin límite",
+      "pt-BR": "Sem limite",
+      "tr": "Sınırsız",
+      "he": "ללא הגבלה"
     }
   },
   "desktop": {
@@ -20185,7 +20213,9 @@
       "使用旧 ID 登录",
       "连接失败",
       "服务器证书无效或已过期",
-      "请先在原服务器完成密码修改。"
+      "请先在原服务器完成密码修改。",
+      "带宽上限",
+      "不限制"
     ],
     "android": [
       "主题模式",

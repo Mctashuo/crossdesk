@@ -10,6 +10,9 @@
 #include <slint.h>
 
 #include <string>
+#include <vector>
+
+#include <video_bitrate_limits.h>
 
 #include "../../config_center/slint_backend_preference.h"
 #include "../../privacy/privacy_screen_mode.h"
@@ -399,6 +402,15 @@ inline int ApplyStreamWindowStrings(
       Text(localization::video_priority_quality[language]));
   strings.set_priority_balanced(
       Text(localization::video_priority_balanced[language]));
+  strings.set_bandwidth_limit(Text(localization::Literal("带宽上限", language)));
+  {
+    std::vector<slint::SharedString> options;
+    for (const int bps : kVideoBitrateLimitsBps)
+      options.push_back(bps ? slint::SharedString(std::to_string(bps / 1'000'000) + " Mbps")
+                            : Text(localization::Literal("不限制", language)));
+    strings.set_bandwidth_limit_options(
+        std::make_shared<slint::VectorModel<slint::SharedString>>(std::move(options)));
+  }
   strings.set_audio(Text(localization::audio_capture[language]));
   strings.set_clipboard_enable(Text(localization::clipboard_enable[language]));
   strings.set_clipboard_disable(Text(localization::clipboard_disable[language]));

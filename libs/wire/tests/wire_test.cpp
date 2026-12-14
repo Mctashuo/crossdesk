@@ -439,5 +439,41 @@ int main() {
                    crossdesk::ResolveDisplayStreamId("invalid", 3, 1) ==
                        "Display2",
                "display stream fallback changed");
+
+  // A bitrate ceiling is optional so legacy peers keep parsing video settings.
+  crossdesk::RemoteAction limited{};
+  limited.type = crossdesk::ControlType::video_settings;
+  limited.vs = {2, 60, 1, 7, false, 8'000'000};
+  const auto limited_json = limited.to_json();
+  crossdesk::RemoteAction parsed_limited{};
+  ok &= Expect(parsed_limited.from_json(limited_json) &&
+                   parsed_limited.vs.max_bitrate_bps == 8'000'000 &&
+                   parsed_limited.vs.request_id == 7,
+               "video bitrate ceiling should round-trip");
+  crossdesk::RemoteAction unlimited = limited;
+  unlimited.vs.max_bitrate_bps = 0;
+  const auto unlimited_json = unlimited.to_json();
+  crossdesk::RemoteAction parsed_unlimited{};
+  ok &= Expect(unlimited_json.find("max_bitrate_bps") == std::string::npos &&
+                   parsed_unlimited.from_json(unlimited_json) &&
+                   parsed_unlimited.vs.max_bitrate_bps == 0,
+               "an unlimited session should omit the bitrate ceiling");
+  crossdesk::RemoteAction odd_limit{};
+  ok &= Expect(!odd_limit.from_json(
+                   "{\"type\":11,\"video_settings\":{\"quality\":2,\"frame_rate\":60,"
+                   "\"preference\":1,\"request_id\":1,\"max_bitrate_bps\":1234}}"),
+               "an unlisted bitrate ceiling should be rejected");
+  ok &= Expect(crossdesk::CombineVideoBitrateLimits(0, 0) == 0 &&
+                   crossdesk::CombineVideoBitrateLimits(5'000'000, 0) == 5'000'000 &&
+                   crossdesk::CombineVideoBitrateLimits(0, 3'000'000) == 3'000'000 &&
+                   crossdesk::CombineVideoBitrateLimits(5'000'000, 3'000'000) == 3'000'000,
+               "the tighter bitrate ceiling should win");
+  auto host_limit = crossdesk::MakeHostInformation("Host", {}, true);
+  host_limit.i.supports_video_bitrate_limit = true;
+  crossdesk::RemoteAction parsed_limit_host{};
+  ok &= Expect(parsed_limit_host.from_json(host_limit.to_json()) &&
+                   parsed_limit_host.i.supports_video_bitrate_limit,
+               "hosts should advertise video bitrate ceilings");
+  crossdesk::FreeRemoteAction(parsed_limit_host);
   return ok ? 0 : 1;
 }

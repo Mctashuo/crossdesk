@@ -247,7 +247,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
                                        subscription->max_bitrate_bps.value_or(0)))
         accepted = MiniRtcUpdateVideoBitrateLimit(
                        bound_peer, wire_id.data(), wire_id.size(),
-                       subscription->max_bitrate_bps.value_or(0)) == 0;
+                       CombineVideoBitrateLimits(
+                           runtime->preview_subscriptions_.SessionBitrateLimit(remote_id),
+                           subscription->max_bitrate_bps.value_or(0))) == 0;
       // Rebalancing bandwidth alone must not force every device to send a
       // keyframe. The pause API requests its own keyframes on resume.
       if (accepted && (!previous || previous->width != subscription->width ||
@@ -437,13 +439,25 @@ void PeerEventHandler::OnReceiveDataBuffer(
             static_cast<MiniRtcVideoQuality>(settings.quality),
             preview && preview->fps == 15 ? 15 : settings.frame_rate,
             static_cast<MiniRtcVideoDegradationPreference>(settings.preference)) == 0;
-    if (remote_action.vs.accepted)
+    // A preview subscription may already hold a tighter aggregate share.
+    // Controllers without this field never set or clear a session ceiling.
+    if (remote_action.vs.accepted &&
+        (settings.max_bitrate_bps > 0 ||
+         runtime->preview_subscriptions_.SessionBitrateLimit(remote_id) > 0))
+      remote_action.vs.accepted =
+          MiniRtcUpdateVideoBitrateLimit(
+              bound_peer, wire_id.data(), wire_id.size(),
+              CombineVideoBitrateLimits(settings.max_bitrate_bps,
+                                        preview ? preview->max_bitrate_bps.value_or(0) : 0)) == 0;
+    if (remote_action.vs.accepted) {
       runtime->preview_subscriptions_.SetVideoFrameRate(remote_id, settings.frame_rate);
+      runtime->preview_subscriptions_.SetSessionBitrateLimit(remote_id, settings.max_bitrate_bps);
+    }
     LOG_INFO(
         "Video settings: source={} request={} quality={} fps={} preference={} "
-        "accepted={}",
+        "max_bitrate_bps={} accepted={}",
         source_id, settings.request_id, settings.quality, settings.frame_rate,
-        settings.preference, remote_action.vs.accepted);
+        settings.preference, settings.max_bitrate_bps, remote_action.vs.accepted);
     remote_action.type = ControlType::video_settings_status;
     const auto message = remote_action.to_json();
     PeerSendReliableDataFrameToPeer(bound_peer, message.data(), message.size(),
@@ -659,6 +673,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
           props->video_settings_.frame_rate = std::min(60, props->video_settings_.frame_rate);
           props->applied_video_settings_.frame_rate = std::min(60, props->applied_video_settings_.frame_rate);
         }
+        props->video_bitrate_limit_supported_ = remote_action.i.supports_video_bitrate_limit;
+        // Older hosts would ignore a saved ceiling; do not report it as active.
+        if (!props->video_bitrate_limit_supported_) props->video_settings_.max_bitrate_bps = 0;
         props->preview_fps15_supported_ = remote_action.i.supports_deskhub_fps15;
         props->preview_bandwidth_supported_ = remote_action.i.supports_deskhub_bandwidth;
         props->video_settings_supported_ =
