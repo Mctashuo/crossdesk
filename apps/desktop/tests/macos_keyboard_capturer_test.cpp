@@ -276,6 +276,19 @@ int main() {
   ok &= ExpectFlagsChanged("Right Command released after chord", capturer,
                            forwarded, kVK_RightCommand, 0, {{0x5C, false}});
 
+  // Left Command pressed before capture started stays local: its release
+  // is not swallowed because the other side is captured. The remote still
+  // gets a defensive release for the key, which it never saw pressed.
+  capturer.ReleaseCapturedKeys(cmd | kLeftCmd, 0);
+  ok &= ExpectFlagsChanged("Right Command captured beside a local Left Command",
+                           capturer, forwarded, kVK_RightCommand,
+                           cmd | kLeftCmd | kRightCmd, {{0x5C, true}});
+  ok &= ExpectFlagsChanged("Local Left Command released locally", capturer,
+                           forwarded, kVK_Command, cmd | kRightCmd,
+                           {{0x5B, false}}, true);
+  ok &= ExpectFlagsChanged("Captured Right Command released", capturer,
+                           forwarded, kVK_RightCommand, 0, {{0x5C, false}});
+
   if (ok) std::cout << "macOS keyboard capture: PASS\n";
   return ok ? 0 : 1;
 }

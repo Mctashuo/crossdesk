@@ -4468,16 +4468,17 @@ void GuiApplication::PollUpdateCheck() {
       startup_confirmed = true;
     }
     const auto& latest = update_checker_->latest();
-    // A release the user chose to skip is neither downloaded nor installed.
-    const bool can_install = update_checker_->update_available() &&
-        !update_checker_->update_skipped() && latest &&
+    const bool can_install = update_checker_->update_available() && latest &&
         updater_->Available(latest->update_envelope, latest->version);
-    const bool install = updater::Controller::kSupportsIdleInstall && can_install &&
+    // A release the user chose to skip is never downloaded or installed in
+    // the background. Choosing it from About still installs it.
+    const bool automatic = can_install && !update_checker_->update_skipped();
+    const bool install = updater::Controller::kSupportsIdleInstall && automatic &&
         config_center_->AutoInstallUpdates() &&
         (update_checker_->status() == UpdateChecker::Status::Available ||
          updater_->installing_when_idle());
     const bool scheduled = updater_->ScheduleAutomatic(
-        can_install ? &latest->update_envelope : nullptr,
+        automatic ? &latest->update_envelope : nullptr,
         {config_center_->AutoDownloadUpdates(), install, install && IdleForUpdate(),
          ui_->main->get_update_confirm_open() || ui_->wall->get_update_confirm_open()},
         [this] { return config_center_->GetUpdateProxy(); });

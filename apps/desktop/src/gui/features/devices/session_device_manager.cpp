@@ -315,7 +315,10 @@ int SessionDeviceManager::InitializeScreenCapturer() {
             display_name, stream_count, -1, last_video_frame_stream_id_);
         const bool source_changed = from_secure_desktop != last_frame_from_secure_desktop_ ||
                                     stream_id != last_video_frame_stream_id_;
-        if (!ShouldSendCapturedFrame(now_time, fps) &&
+        // A refresh repeats the last image; it must not take the slot of the
+        // next real frame, which may follow within one frame interval.
+        if (!ScreenCapturer::delivering_refresh &&
+            !ShouldSendCapturedFrame(now_time, fps) &&
             !capture_restart_pending_ && !source_changed) {
           std::lock_guard<std::mutex> lock(capture_metrics_mutex_);
           if (capture_generation == capture_metrics_generation_)

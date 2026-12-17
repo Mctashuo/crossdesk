@@ -379,7 +379,12 @@ bool PlatformKeyboardCapturer::ForwardModifierEdges(CGEventFlags flags,
       if (forwarded_modifier_sides_ & family) SyncModifiers(~family);
     } else {
       if (HasCapturedKey(key_code)) presses_.at(key_code).last_down = time;
-      captured |= HasCapturedKey(pair.sides[0].key) || HasCapturedKey(pair.sides[1].key);
+      // Side bits identify the key that moved: a local press of one side
+      // keeps its local release while the other side is captured. Only a
+      // synthetic event without them falls back to the whole family.
+      captured |= (flags & family)
+                      ? HasCapturedKey(key_code)
+                      : HasCapturedKey(pair.sides[0].key) || HasCapturedKey(pair.sides[1].key);
     }
   }
   return captured;

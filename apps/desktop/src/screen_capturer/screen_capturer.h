@@ -36,6 +36,10 @@ class ScreenCapturer {
   // |stream_id| is a logical MiniRTC stream ID (DisplayN), not a platform
   // display name or physical handle. |native_frame| is borrowed for the
   // duration of the callback; retain its owner before using it asynchronously.
+  // True on the delivering thread while a backend re-delivers an unchanged
+  // image (a settle or idle refresh). Frame thinning lets such a frame
+  // through without spending the slot of the next real frame.
+  static inline thread_local bool delivering_refresh = false;
   typedef std::function<void(unsigned char* data, int size, int width,
                              int height, const char* stream_id,
                              const MiniRtcNativeVideoFrame* native_frame)>

@@ -1189,6 +1189,13 @@ static void DeliverPixelBuffer(const ScreenCapturer::cb_desktop_data& callback,
   callback(nullptr, static_cast<int>(size), frame.width, frame.height, stream_id.c_str(), &frame);
 }
 
+static void DeliverRefresh(const ScreenCapturer::cb_desktop_data& callback,
+                           const std::string& stream_id, CVPixelBufferRef image) {
+  ScreenCapturer::delivering_refresh = true;
+  DeliverPixelBuffer(callback, stream_id, image);
+  ScreenCapturer::delivering_refresh = false;
+}
+
 bool ScreenCapturerSckImpl::CheckCaptureHealth(uint64_t session) {
   uint64_t generation;
   bool retry = false;
@@ -1227,7 +1234,7 @@ bool ScreenCapturerSckImpl::CheckCaptureHealth(uint64_t session) {
   }
   if (failure) RecoverCapture(generation, failure);
   if (retry) StartOrReconfigureCapturer();
-  if (image) DeliverPixelBuffer(callback, stream_id, (__bridge CVPixelBufferRef)image);
+  if (image) DeliverRefresh(callback, stream_id, (__bridge CVPixelBufferRef)image);
   return true;
 }
 
@@ -1379,7 +1386,7 @@ std::optional<std::chrono::milliseconds> ScreenCapturerSckImpl::CheckSettleRefre
     else
       settle_armed_ = false;
   }
-  if (image) DeliverPixelBuffer(callback, stream_id, (__bridge CVPixelBufferRef)image);
+  if (image) DeliverRefresh(callback, stream_id, (__bridge CVPixelBufferRef)image);
   return next;
 }
 
