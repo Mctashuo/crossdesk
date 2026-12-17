@@ -31,6 +31,7 @@ bool Expect(bool condition, const char* message) {
 #define CGEventTapIsEnabled TestTapIsEnabled
 #define _RD_LOG_H_
 #define LOG_ERROR(...) ((void)0)
+#define LOG_INFO(...) ((void)0)
 #include "../src/platform/macos/input/keyboard/keyboard_capturer.cpp"
 
 int main() {

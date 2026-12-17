@@ -137,12 +137,15 @@ CGEventFlags PlatformKeyboardCapturer::ModifierSides(CGEventFlags flags) const {
   for (const auto& pair : kMacModifierPairs) {
     const auto& [left, right] = pair.sides;
     const auto mask = left.mask | right.mask;
-    auto held = flags & mask;
-    if (!held && (flags & pair.aggregate)) {
-      held = modifier_keys_.PressedSides() & mask;
-      if (!held) held = forwarded_modifier_sides_ & mask;
-      if (!held) held = left.mask;
-    }
+    if (!(flags & (pair.aggregate | mask))) continue;
+    // A modifier that reached us only on another key's flags (e.g. the fn
+    // key remapped to Command) has no edge of its own, and its side bits
+    // describe the remap, not the key. Keep the sides already held, else
+    // report the left key: injected events carry their side, and a host
+    // hotkey bound to the right key alone must not fire from it.
+    auto held = modifier_keys_.PressedSides() & mask;
+    if (!held) held = forwarded_modifier_sides_ & mask;
+    if (!held) held = left.mask;
     sides |= held;
   }
   return sides;
@@ -482,6 +485,9 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
       keyboard_capturer->ForwardKey(key_code, key, is_key_down, time, flags);
     }
   } else if (type == kCGEventFlagsChanged) {
+    // Fork test builds: modifier edges only, to diagnose remapped keys.
+    LOG_INFO("Modifier flags changed: keycode=0x{:x} flags=0x{:x}",
+             static_cast<unsigned>(key_code), static_cast<unsigned long long>(flags));
     if (key_code == kVK_Function) return event;
 
     if (key_code == kVK_CapsLock) {

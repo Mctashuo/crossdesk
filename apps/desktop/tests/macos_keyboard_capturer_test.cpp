@@ -7,6 +7,7 @@
 // Exercise the system event callback directly with unposted CoreGraphics events.
 #define _RD_LOG_H_
 #define LOG_ERROR(...) ((void)0)
+#define LOG_INFO(...) ((void)0)
 #include "../src/platform/macos/input/keyboard/keyboard_capturer.cpp"
 
 namespace {
@@ -247,6 +248,33 @@ int main() {
                            kVK_RightControl, ctrl, {{0xA3, true}});
   ok &= ExpectFlagsChanged("Right Control up after reset", capturer, forwarded,
                            kVK_RightControl, 0, {{0xA3, false}});
+
+  // The fn key remapped to Command has no Command edge of its own; the
+  // letter carries Command, here with the right-side bit. The inferred
+  // modifier is reported as Left Command so the host's Right Command hotkeys
+  // stay quiet.
+  forwarded.clear();
+  capturer.ForwardKey(kVK_ANSI_C, {0x43}, true, 10, cmd | kRightCmd);
+  capturer.ForwardKey(kVK_ANSI_C, {0x43}, false, 11, cmd | kRightCmd);
+  if (forwarded != KeyEvents{{0x5B, true}, {0x43, true}, {0x43, false}, {0x5B, false}}) {
+    std::cerr << "Inferred Command on a letter did not report Left Command:";
+    for (const auto& [code, down] : forwarded)
+      std::cerr << " 0x" << std::hex << code << (down ? " down" : " up");
+    std::cerr << '\n';
+    ok = false;
+  }
+  // A real Right Command already held keeps its side.
+  ok &= ExpectFlagsChanged("Right Command held for chord", capturer, forwarded,
+                           kVK_RightCommand, cmd | kRightCmd, {{0x5C, true}});
+  forwarded.clear();
+  capturer.ForwardKey(kVK_ANSI_C, {0x43}, true, 12, cmd | kRightCmd);
+  capturer.ForwardKey(kVK_ANSI_C, {0x43}, false, 13, cmd | kRightCmd);
+  if (forwarded != KeyEvents{{0x43, true}, {0x43, false}}) {
+    std::cerr << "Chord with a held Right Command changed modifiers\n";
+    ok = false;
+  }
+  ok &= ExpectFlagsChanged("Right Command released after chord", capturer,
+                           forwarded, kVK_RightCommand, 0, {{0x5C, false}});
 
   if (ok) std::cout << "macOS keyboard capture: PASS\n";
   return ok ? 0 : 1;
