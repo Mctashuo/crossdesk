@@ -222,14 +222,7 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   // the detail a moving page gave up. Offsets are from the last new frame.
   static constexpr std::array<std::chrono::milliseconds, 2> kSettleRefreshDelays{
       std::chrono::milliseconds(150), std::chrono::milliseconds(450)};
-  // Frame-rate gates downstream can drop a new frame that follows a refresh
-  // too closely. Such a frame gets its first refresh sooner: 70 ms clears one
-  // frame interval at the 15 fps quality-priority floor.
-  static constexpr std::chrono::milliseconds kSettleCollisionWindow{100};
-  static constexpr std::chrono::milliseconds kSettleCollisionDelay{70};
   Clock::time_point last_new_frame_{};
-  Clock::time_point last_settle_delivery_{};
-  std::chrono::milliseconds settle_first_delay_ = kSettleRefreshDelays[0];
   size_t settle_step_ = 0;
   // Each armed timer carries the token it was armed with; a newer token makes
   // it a no-op, so a stale timer cannot fire late or disarm a newer one.
@@ -1170,7 +1163,6 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
   bool restarted = false;
   SckHelper* settle_helper = nil;
   uint64_t settle_token = 0;
-  std::chrono::milliseconds first_delay{};
   {
     std::lock_guard<std::mutex> lock(lock_);
     if (!_on_data || !capture_requested_ || source != stream_ || awaiting_recovery_filter_) {
@@ -1206,19 +1198,13 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
     last_delivery_ = Clock::now();
     last_new_frame_ = last_delivery_;
     // An armed timer still waiting for the first refresh re-reads this frame
-    // time. One already past it waits for a later step, and one waiting the
-    // normal delay is too late after a collision, so arm a new one.
-    const bool collided =
-        last_settle_delivery_ != Clock::time_point{} &&
-        last_new_frame_ - last_settle_delivery_ < kSettleCollisionWindow;
-    const bool rearm = !settle_armed_ || settle_step_ != 0 || collided;
-    settle_first_delay_ = collided ? kSettleCollisionDelay : kSettleRefreshDelays[0];
+    // time. One already past it waits for a later step, so arm a new one.
+    const bool rearm = !settle_armed_ || settle_step_ != 0;
     settle_step_ = 0;
     if (rearm && helper_) {
       settle_armed_ = true;
       settle_helper = helper_;
       settle_token = ++settle_token_;
-      first_delay = settle_first_delay_;
     }
     if (!native_output_logged_) {
       native_output_logged_ = true;
@@ -1232,7 +1218,7 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
   if (restarted) callback(nullptr, kBackendReset, 0, 0, "", nullptr);
   DeliverPixelBuffer(callback, stream_id, pixelBuffer);
   if (settle_helper)
-    [settle_helper scheduleSettleRefresh:settle_token after:first_delay];
+    [settle_helper scheduleSettleRefresh:settle_token after:kSettleRefreshDelays[0]];
 }
 
 std::optional<std::chrono::milliseconds> ScreenCapturerSckImpl::CheckSettleRefresh(
@@ -1251,11 +1237,8 @@ std::optional<std::chrono::milliseconds> ScreenCapturerSckImpl::CheckSettleRefre
     const auto now = Clock::now();
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - last_new_frame_);
-    const auto delay_for = [this](size_t step) {
-      return step == 0 ? settle_first_delay_ : kSettleRefreshDelays[step];
-    };
-    if (elapsed < delay_for(settle_step_))
-      return delay_for(settle_step_) - elapsed;
+    if (elapsed < kSettleRefreshDelays[settle_step_])
+      return kSettleRefreshDelays[settle_step_] - elapsed;
     // Same conditions as the idle refresh: never offer an image from before a
     // display, configuration or privacy-filter change.
     if (stream_running_ && !configuration_in_flight_ && !awaiting_recovery_filter_ &&
@@ -1263,17 +1246,16 @@ std::optional<std::chrono::milliseconds> ScreenCapturerSckImpl::CheckSettleRefre
       image = idle_image_;
       callback = _on_data;
       stream_id = current_stream_id_;
-      last_settle_delivery_ = now;
       // last_delivery_ stays at the last new frame: a consumer that thins its
       // input may drop these refreshes, and the one-second idle refresh must
       // still follow on its usual schedule.
     }
     // A late timer skips the refreshes it has already missed.
     while (settle_step_ < kSettleRefreshDelays.size() &&
-           elapsed >= delay_for(settle_step_))
+           elapsed >= kSettleRefreshDelays[settle_step_])
       ++settle_step_;
     if (settle_step_ < kSettleRefreshDelays.size())
-      next = delay_for(settle_step_) - elapsed;
+      next = kSettleRefreshDelays[settle_step_] - elapsed;
     else
       settle_armed_ = false;
   }
