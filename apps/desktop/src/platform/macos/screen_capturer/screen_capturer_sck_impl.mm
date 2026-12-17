@@ -35,12 +35,80 @@
 #include "privacy_controller.h"
 #include "../privacy/privacy_capture_state.h"
 #include <algorithm>
+#include <fstream>
+#include <string>
+#include <sys/stat.h>
 
 using namespace crossdesk;
 
 class ScreenCapturerSckImpl;
 
 static const int kFullDesktopScreenId = -1;
+
+// After motion stops, offer the final image again at these offsets from the
+// last new frame. Field tests override them in the MiniRTC tuning file
+// (settle_refresh_first_ms, settle_refresh_second_ms), re-read at most every
+// two seconds.
+using SettleDelays = std::array<std::chrono::milliseconds, 2>;
+static constexpr SettleDelays kDefaultSettleDelays{
+    std::chrono::milliseconds(150), std::chrono::milliseconds(450)};
+
+static SettleDelays SettleRefreshDelays() {
+  static std::mutex mutex;
+  static SettleDelays delays = kDefaultSettleDelays;
+  static std::chrono::steady_clock::time_point next_check{};
+  static timespec seen_mtime{};
+  static off_t seen_size = -1;
+  std::lock_guard lock(mutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (now < next_check) return delays;
+  next_check = now + std::chrono::seconds(2);
+  std::string path;
+  if (const char* env = getenv("MINIRTC_TUNING_FILE"); env && *env) {
+    path = env;
+  } else if (const char* home = getenv("HOME"); home && *home) {
+    path = std::string(home) + "/Library/Application Support/CrossDesk/qos_tuning.ini";
+  }
+  struct stat info {};
+  const bool exists = !path.empty() && stat(path.c_str(), &info) == 0;
+  const off_t size = exists ? info.st_size : -1;
+  const timespec mtime = exists ? info.st_mtimespec : timespec{};
+  if (size == seen_size && mtime.tv_sec == seen_mtime.tv_sec &&
+      mtime.tv_nsec == seen_mtime.tv_nsec) {
+    return delays;
+  }
+  seen_size = size;
+  seen_mtime = mtime;
+  long first = kDefaultSettleDelays[0].count();
+  long second = kDefaultSettleDelays[1].count();
+  if (exists && size <= 64 * 1024) {
+    std::ifstream input(path);
+    std::string line;
+    while (std::getline(input, line)) {
+      if (const auto comment = line.find_first_of("#;"); comment != std::string::npos)
+        line.resize(comment);
+      const auto eq = line.find('=');
+      if (eq == std::string::npos) continue;
+      std::string key = line.substr(0, eq);
+      key.erase(std::remove_if(key.begin(), key.end(), ::isspace), key.end());
+      char* end = nullptr;
+      std::string text = line.substr(eq + 1);
+      text.erase(std::remove_if(text.begin(), text.end(), ::isspace), text.end());
+      const long value = strtol(text.c_str(), &end, 10);
+      if (text.empty() || *end != '\0') continue;
+      if (key == "settle_refresh_first_ms" && value >= 10 && value <= 2000) first = value;
+      if (key == "settle_refresh_second_ms" && value >= 10 && value <= 5000) second = value;
+    }
+  }
+  second = std::max(second, first);
+  const SettleDelays next{std::chrono::milliseconds(first),
+                          std::chrono::milliseconds(second)};
+  if (next != delays) {
+    LOG_INFO("Desktop tuning: settle refresh at {}ms and {}ms", first, second);
+    delays = next;
+  }
+  return delays;
+}
 static constexpr auto kCaptureStartTimeout = std::chrono::seconds(5);
 
 enum class CaptureInterruption { failure, display_loss, user_stop };
@@ -221,8 +289,8 @@ class ScreenCapturerSckImpl : public ScreenCapturer {
   Clock::time_point last_delivery_{};
   // After motion stops, offer the final image again so the encoder can add
   // the detail a moving page gave up. Offsets are from the last new frame.
-  static constexpr std::array<std::chrono::milliseconds, 2> kSettleRefreshDelays{
-      std::chrono::milliseconds(150), std::chrono::milliseconds(450)};
+  // Taken from the tuning file each time motion restarts the sequence.
+  SettleDelays settle_delays_ = kDefaultSettleDelays;
   Clock::time_point last_new_frame_{};
   size_t settle_step_ = 0;
   // Each armed timer carries the token it was armed with; a newer token makes
@@ -564,7 +632,7 @@ int ScreenCapturerSckImpl::Start(bool show_cursor) {
     // Disarm any settle timer of an earlier session.
     ++settle_token_;
     settle_armed_ = false;
-    settle_step_ = kSettleRefreshDelays.size();
+    settle_step_ = settle_delays_.size();
     helper = helper_;
     invalid_stream_id_logged_ = false;
     native_output_logged_ = false;
@@ -666,7 +734,7 @@ int ScreenCapturerSckImpl::Stop() {
   ++capture_session_;
   ++settle_token_;
   settle_armed_ = false;
-  settle_step_ = kSettleRefreshDelays.size();
+  settle_step_ = settle_delays_.size();
   configuration_in_flight_ = reconfigure_pending_ = false;
   applied_configuration_ = nil;
   ++configuration_generation_;
@@ -1078,7 +1146,7 @@ void ScreenCapturerSckImpl::RecoverCapture(uint64_t generation,
       ++capture_session_;
       ++settle_token_;
       settle_armed_ = false;
-      settle_step_ = kSettleRefreshDelays.size();
+      settle_step_ = settle_delays_.size();
       LOG_INFO("ScreenCaptureKit capture ended: {}", reason);
     }
     if (privacy_) {
@@ -1212,6 +1280,7 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
   bool restarted = false;
   SckHelper* settle_helper = nil;
   uint64_t settle_token = 0;
+  std::chrono::milliseconds settle_first{0};
   {
     std::lock_guard<std::mutex> lock(lock_);
     if (!_on_data || !capture_requested_ || source != stream_ || awaiting_recovery_filter_) {
@@ -1249,11 +1318,13 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
     // An armed timer still waiting for the first refresh re-reads this frame
     // time. One already past it waits for a later step, so arm a new one.
     const bool rearm = !settle_armed_ || settle_step_ != 0;
+    if (settle_step_ != 0) settle_delays_ = SettleRefreshDelays();
     settle_step_ = 0;
     if (rearm && helper_) {
       settle_armed_ = true;
       settle_helper = helper_;
       settle_token = ++settle_token_;
+      settle_first = settle_delays_[0];
     }
     if (!native_output_logged_) {
       native_output_logged_ = true;
@@ -1267,7 +1338,7 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
   if (restarted) callback(nullptr, kBackendReset, 0, 0, "", nullptr);
   DeliverPixelBuffer(callback, stream_id, pixelBuffer);
   if (settle_helper)
-    [settle_helper scheduleSettleRefresh:settle_token after:kSettleRefreshDelays[0]];
+    [settle_helper scheduleSettleRefresh:settle_token after:settle_first];
 }
 
 std::optional<std::chrono::milliseconds> ScreenCapturerSckImpl::CheckSettleRefresh(
@@ -1279,15 +1350,15 @@ std::optional<std::chrono::milliseconds> ScreenCapturerSckImpl::CheckSettleRefre
   {
     std::lock_guard lock(lock_);
     if (token != settle_token_) return std::nullopt;
-    if (!capture_requested_ || settle_step_ >= kSettleRefreshDelays.size()) {
+    if (!capture_requested_ || settle_step_ >= settle_delays_.size()) {
       settle_armed_ = false;
       return std::nullopt;
     }
     const auto now = Clock::now();
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(now - last_new_frame_);
-    if (elapsed < kSettleRefreshDelays[settle_step_])
-      return kSettleRefreshDelays[settle_step_] - elapsed;
+    if (elapsed < settle_delays_[settle_step_])
+      return settle_delays_[settle_step_] - elapsed;
     // Same conditions as the idle refresh: never offer an image from before a
     // display, configuration or privacy-filter change.
     if (stream_running_ && !configuration_in_flight_ && !awaiting_recovery_filter_ &&
@@ -1300,11 +1371,11 @@ std::optional<std::chrono::milliseconds> ScreenCapturerSckImpl::CheckSettleRefre
       // still follow on its usual schedule.
     }
     // A late timer skips the refreshes it has already missed.
-    while (settle_step_ < kSettleRefreshDelays.size() &&
-           elapsed >= kSettleRefreshDelays[settle_step_])
+    while (settle_step_ < settle_delays_.size() &&
+           elapsed >= settle_delays_[settle_step_])
       ++settle_step_;
-    if (settle_step_ < kSettleRefreshDelays.size())
-      next = kSettleRefreshDelays[settle_step_] - elapsed;
+    if (settle_step_ < settle_delays_.size())
+      next = settle_delays_[settle_step_] - elapsed;
     else
       settle_armed_ = false;
   }
