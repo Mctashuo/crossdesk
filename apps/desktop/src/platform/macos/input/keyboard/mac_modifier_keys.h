@@ -66,9 +66,9 @@ class MacModifierKeys {
             if (pressed_now == bit && (pressed_ & ~next) == 0 &&
                 ((pressed_ | next) & (1u << named)) == 0)
               reported_vk_[i] = Side(FamilyOf(named) * 2).vk;
-            else if (((pressed_ ^ next) & (1u << named)) &&
+            else if ((pressed_now & (1u << named)) &&
                      !(pressed_ & FamilyMask(FamilyOf(i))))
-              // The family appeared on another modifier's own edge (e.g. fn
+              // The family appeared on another modifier's own press (e.g. fn
               // remapped to Command, first seen when Shift goes down), so
               // its side bits describe the remap: report its left key.
               reported_vk_[i] = Side(FamilyOf(i) * 2).vk;

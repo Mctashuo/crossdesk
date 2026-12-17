@@ -7,7 +7,7 @@
 // Exercise the system event callback directly with unposted CoreGraphics events.
 #define _RD_LOG_H_
 #define LOG_ERROR(...) ((void)0)
-#define LOG_INFO(...) ((void)0)
+#define LOG_DEBUG(...) ((void)0)
 #include "../src/platform/macos/input/keyboard/keyboard_capturer.cpp"
 
 namespace {
@@ -210,6 +210,17 @@ int main() {
                            {{0x5B, false}, {0xA2, true}});
   ok &= ExpectFlagsChanged("Left Control up", capturer, forwarded, kVK_Control,
                            0, {{0xA2, false}});
+  // The same with the right side keeps its side: the named key is released,
+  // not pressed, so the new family is no inferred modifier.
+  ok &= ExpectFlagsChanged("Left Command held before coalesced right change",
+                           capturer, forwarded, kVK_Command, cmd | kLeftCmd,
+                           {{0x5B, true}});
+  ok &= ExpectFlagsChanged("Command up and Right Control down in one event",
+                           capturer, forwarded, kVK_Command,
+                           kCGEventFlagMaskControl | kRightCtrl,
+                           {{0x5B, false}, {0xA3, true}});
+  ok &= ExpectFlagsChanged("Right Control up", capturer, forwarded,
+                           kVK_RightControl, 0, {{0xA3, false}});
 
   // A synthetic remapped event without side bits still acts as Command.
   ok &= ExpectFlagsChanged("Bare remapped key down", capturer, forwarded,
