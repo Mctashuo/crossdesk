@@ -67,6 +67,7 @@ int GuiApplication::RunUnattended(void* stop_event, UnattendedPower& power) {
     HandleCredentialRecovery();
     TickServerSwitch();
     TickLocalHost();
+    TickDeviceCli();
     const auto now = GetTickCount64();
     if (now >= next_lan_check) {
       next_lan_check = now + 1000;
@@ -75,7 +76,8 @@ int GuiApplication::RunUnattended(void* stop_event, UnattendedPower& power) {
         lan_stopping_ = true;
         lan_->Stop();
       } else if (enabled && !lan_stopping_) {
-        const bool accept = !local_gui_ready_ && !SharedHostIdentity::GuiPresent();
+        const bool accept = !local_gui_ready_ && !SharedHostIdentity::GuiPresent() &&
+                            !UpdateMaintenanceActive();
         try {
           if (accept && !lan_ && std::filesystem::exists(LanDirectory() / "identity.json"))
             InitializeLan();

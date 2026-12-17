@@ -185,6 +185,7 @@ inline int ApplyMainWindowStrings(
       Text(localization::pause_video_when_minimized[language]));
   strings.set_pause_video_when_minimized_hint(
       Text(localization::pause_video_when_minimized_hint[language]));
+  strings.set_roughtime(Text(localization::roughtime[language]));
   strings.set_force_relay(Text(localization::force_relay[language]));
   strings.set_proxy_credential_hint(Text(localization::proxy_credential_hint[language]));
   strings.set_proxy_host_pending(Text(localization::proxy_host_pending[language]));
@@ -218,6 +219,14 @@ inline int ApplyMainWindowStrings(
                   Text(localization::Literal("始终", language))}));
 #endif
   strings.set_daemon(Text(localization::enable_daemon[language]));
+  strings.set_auto_download_updates(Text(localization::auto_download_updates[language]));
+#ifdef _WIN32
+  strings.set_auto_download_updates_hint(Text(localization::windows_auto_download_updates_hint[language]));
+#else
+  strings.set_auto_download_updates_hint(Text(localization::auto_download_updates_hint[language]));
+#endif
+  strings.set_auto_install_updates(Text(localization::auto_install_updates[language]));
+  strings.set_auto_install_updates_hint(Text(localization::auto_install_updates_hint[language]));
   strings.set_save_remote_previews(Text(localization::save_remote_previews[language]));
   strings.set_unknown_platform(Text(localization::unknown_platform[language]));
   strings.set_privacy_local_unlock(Text(localization::privacy_local_unlock[language]));
@@ -276,6 +285,7 @@ inline int ApplyMainWindowStrings(
   strings.set_update_available(
       Text(localization::new_version_available[language]));
   strings.set_new_version(Text(localization::new_version[language]));
+  strings.set_install_new_version(Text(localization::install_new_version[language]));
   strings.set_check_for_updates(Text(localization::check_for_updates[language]));
   strings.set_checking_for_updates(
       Text(localization::checking_for_updates[language]));
@@ -378,13 +388,35 @@ inline int ApplyStreamWindowStrings(
   strings.set_resume_control(Text(localization::Literal("恢复控制", language)));
   strings.set_settings(Text(localization::settings[language]));
   strings.set_game_mode(Text(localization::Literal("游戏模式", language)));
-  strings.set_exit_game_mode(Text(localization::Literal("退出游戏模式", language)));
-  strings.set_game_mode_exit_hint(Text(localization::Literal("按 Esc 退出游戏模式", language)));
+#ifdef __APPLE__
+  constexpr auto exit_shortcut = "Control+Option+Return";
+#else
+  constexpr auto exit_shortcut = "Ctrl+Alt+Enter";
+#endif
+  strings.set_exit_game_mode(Text(localization::Literal("退出游戏模式", language) + " (" + exit_shortcut + ")"));
+  auto exit_hint = localization::Literal("按 {0} 退出游戏模式", language);
+  if (const auto pos = exit_hint.find("{0}"); pos != std::string::npos)
+    exit_hint.replace(pos, 3, exit_shortcut);
+  strings.set_game_mode_exit_hint(Text(exit_hint));
   strings.set_mouse_sensitivity(Text(localization::mouse_sensitivity[language]));
   strings.set_wheel_sensitivity(Text(localization::wheel_sensitivity[language]));
+  strings.set_keyboard(Text(localization::Literal("键盘", language)));
+  auto& mapping = window->template global<ui::MappingStrings>();
+  mapping.set_title(Text(localization::Literal("按键映射", language)));
+  mapping.set_source(Text(localization::Literal("本地按键", language)));
+  mapping.set_target(Text(localization::Literal("远端按键", language)));
+  mapping.set_scheme(Text(localization::Literal("映射方案", language)));
+  mapping.set_plain(Text(localization::Literal("原始按键", language)));
+  mapping.set_shortcuts(Text(localization::Literal("快捷键习惯", language)));
+  mapping.set_physical(Text(localization::Literal("物理位置", language)));
+  mapping.set_custom(Text(localization::Literal("自定义", language)));
+  mapping.set_reset(Text(localization::Literal("恢复默认", language)));
+  mapping.set_save(Text(localization::Literal("保存", language)));
+  mapping.set_cancel(Text(localization::Literal("取消", language)));
+  mapping.set_device(Text(localization::Literal("仅此设备", language)));
+  mapping.set_notice(Text(localization::Literal("部分快捷键可能只在本机生效，远端不会响应。", language)));
   strings.set_invert_wheel(Text(localization::invert_wheel[language]));
   strings.set_global_keyboard_hook(Text(localization::Literal("转发系统快捷键（全局键盘钩子）", language)));
-  strings.set_swap_macos_ctrl_cmd(Text(localization::stream_swap_ctrl_cmd[language]));
   strings.set_video_settings_unavailable(
       Text(localization::video_settings_unavailable[language]));
   strings.set_video_quality(Text(localization::video_quality[language]));
@@ -428,6 +460,7 @@ inline int ApplyStreamWindowStrings(
   strings.set_confirm_disconnect(
       Text(localization::stream_confirm_disconnect[language]));
   strings.set_automatic_lock_description(Text(localization::stream_automatic_lock[language]));
+  strings.set_lock_remote(Text(localization::lock_remote[language]));
   strings.set_lock_and_disconnect(Text(localization::stream_lock_and_disconnect[language]));
   strings.set_other_controllers(Text(localization::stream_other_controllers[language]));
   strings.set_requesting_lock(Text(localization::stream_requesting_lock[language]));

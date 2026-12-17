@@ -268,21 +268,46 @@ bool LoadStoredPassword(const std::string& target, Thumbnail::RecentConnection& 
   return false;
 }
 
-bool StoreVerified(const std::string& target, const Thumbnail::RecentConnection& connection) {
-  if (!ValidConnectionPassword(connection)) return false;
+enum class StoreResult { Verified, WriteFailed, Unverified };
+
+StoreResult StoreVerified(const std::string& target, const Thumbnail::RecentConnection& connection) {
+  if (!ValidConnectionPassword(connection)) {
+    LOG_WARN("Cannot store invalid connection password");
+    return StoreResult::WriteFailed;
+  }
   Secret desired;
   desired.text = CredentialBinding(connection) + connection.password;
 #ifdef __APPLE__
   // Save verifies the shared item directly. A known password does not require
   // permission to read an older, per-device copy.
-  return credential_store::Save(Purpose::Connection, target, desired);
+  if (credential_store::Save(Purpose::Connection, target, desired)) return StoreResult::Verified;
+  LOG_WARN("Connection password Keychain save or verification failed");
+  return StoreResult::WriteFailed;
 #else
   Secret current;
   if (credential_store::Load(Purpose::Connection, target, current) && current.text == desired.text)
-    return true;
-  if (!credential_store::Save(Purpose::Connection, target, desired)) return false;
+    return StoreResult::Verified;
+  if (!credential_store::Save(Purpose::Connection, target, desired)) {
+    LOG_WARN("Connection password write failed");
+    return StoreResult::WriteFailed;
+  }
   Secret verified;
-  return credential_store::Load(Purpose::Connection, target, verified) && verified.text == desired.text;
+  bool missing = false;
+  bool loaded = credential_store::Load(Purpose::Connection, target, verified, &missing);
+#ifdef _WIN32
+  // Retry a transient read once without rewriting the item or blocking on a
+  // timer. Later history saves can verify it again using the session password.
+  if (!loaded) loaded = credential_store::Load(Purpose::Connection, target, verified, &missing);
+#endif
+  if (!loaded) {
+    LOG_WARN("Connection password readback failed: missing={}", missing);
+    return StoreResult::Unverified;
+  }
+  if (verified.text != desired.text) {
+    LOG_WARN("Connection password readback mismatch");
+    return StoreResult::Unverified;
+  }
+  return StoreResult::Verified;
 #endif
 }
 }  // namespace
@@ -307,6 +332,45 @@ uint64_t Thumbnail::PasswordRevision(const std::string& id) {
   return password_revisions_[id];
 }
 
+void Thumbnail::RejectSavedPassword(const std::string& id, uint64_t generation,
+                                    uint64_t revision) try {
+  if (!available_ || !IsRemoteId(id)) return;
+  std::lock_guard lock(mutex_);
+  // A late reply must not invalidate an edit or resurrect a deleted record.
+  if (generation != RecordGeneration(id) || revision != password_revisions_[id]) return;
+  const auto path = std::filesystem::path(save_path_) / (id + ".json");
+  nlohmann::json record;
+  FileTime modified;
+  if (std::filesystem::exists(path)) {
+    std::ifstream input(path, std::ios::binary);
+    record = nlohmann::json::parse(input, nullptr, false);
+    if (!record.is_object() || record.value("remote_id", "") != id ||
+        record.value("kind", "cloud_id") != "cloud_id" ||
+        (record.value("version", 0) >= 4 && record.value("credential_store", "") != "system"))
+      return;
+    modified = std::filesystem::last_write_time(path);
+  } else {
+    // A locked credential store can leave history in the old filename format.
+    for (const auto& file : FindThumbnailPath(save_path_)) {
+      const auto name = file.filename().string();
+      RecentConnection legacy;
+      if (name.compare(0, id.size(), id) != 0 || !ReadLegacyFilename(name, legacy)) continue;
+      record = {{"version", 4}, {"kind", "cloud_id"}, {"remote_id", id},
+                {"host_name", legacy.remote_host_name}};
+      modified = std::filesystem::last_write_time(file);
+      break;
+    }
+    if (record.is_null()) return;
+  }
+  // Leave the vault and the lock-screen credential untouched. Editing the
+  // password or saving a successful fixed-password session enables autofill.
+  record["credential_store"] = "rejected";
+  if (!WriteMetadata(path, record, modified))
+    LOG_WARN("Could not persist rejected connection password state");
+} catch (const std::exception&) {
+  LOG_WARN("Could not update rejected connection password state");
+}
+
 Thumbnail::PasswordEditResult Thumbnail::EditConnectionPassword(
     const std::string& id, const std::string& password) try {
   if (!available_) return PasswordEditResult::Failed;
@@ -326,7 +390,16 @@ Thumbnail::PasswordEditResult Thumbnail::EditConnectionPassword(
   if (!record.is_object()) return PasswordEditResult::Failed;
   const auto modified = std::filesystem::last_write_time(path);
   connection.password = password;
-  if (!StoreVerified(target, connection)) return PasswordEditResult::Failed;
+  const auto result = StoreVerified(target, connection);
+  if (result != StoreResult::Verified) {
+    // A completed write may have replaced an approved value. Do not let the
+    // previous "system" marker authorize an unverified replacement.
+    if (result == StoreResult::Unverified && record.value("version", 0) >= 4) {
+      record["credential_store"] = "pending";
+      if (WriteMetadata(path, record, modified)) ++password_revisions_[id];
+    }
+    return PasswordEditResult::Failed;
+  }
   if (record.value("credential_store", "") != "system") {
     record["version"] = 4;
     record["credential_store"] = "system";
@@ -356,7 +429,7 @@ bool Thumbnail::ImportRecord(const RecentConnection& record, FileTime modified) 
 }
 
 bool Thumbnail::WriteRecord(const RecentConnection& connection, std::optional<FileTime> modified,
-                            WriteMode mode) {
+                            WriteMode mode, bool* password_failed) {
   const auto path = std::filesystem::path(save_path_) / (connection.remote_id + ".json");
   nlohmann::json record = {{"version", 4},
                            {"remote_id", connection.remote_id},
@@ -375,17 +448,23 @@ bool Thumbnail::WriteRecord(const RecentConnection& connection, std::optional<Fi
       if (!lan::ValidFingerprint(connection.lan.fingerprint)) return false;
       record["spki_sha256"] = connection.lan.fingerprint;
     }
-    if (StoreVerified(CredentialTarget(connection.remote_id), connection)) {
+    const auto result = StoreVerified(CredentialTarget(connection.remote_id), connection);
+    if (result == StoreResult::Verified) {
       record["credential_store"] = "system";
     } else {
-      // A successful first connection still belongs in history if saving fails.
-      // Imports and updates must retain the previous copy until verification.
-      if (mode != WriteMode::NewCredential) return false;
-      LOG_WARN("Could not remember connection password in the system credential store");
+      if (password_failed) *password_failed = true;
+      // Preserve legacy copies and explicit deletion requests. A failed write
+      // also leaves a previously verified system credential intact.
+      if (mode == WriteMode::Import || mode == WriteMode::PreserveExisting ||
+          (mode == WriteMode::System && result == StoreResult::WriteFailed))
+        return false;
       record.erase("spki_sha256");
-      record["credential_store"] = "forget";
+      // Keep a written item for the next save to verify. Only an explicit
+      // opt-out or device deletion should schedule removal on history reload.
+      if (result == StoreResult::Unverified || mode == WriteMode::Pending)
+        record["credential_store"] = "pending";
     }
-  } else if (mode == WriteMode::PreviouslySaved) {
+  } else if (mode != WriteMode::NewCredential && mode != WriteMode::Import) {
     // Disable autofill durably before attempting removal from a locked vault.
     record["credential_store"] = "forget";
     if (!WriteMetadata(path, record, modified)) return false;
@@ -395,13 +474,13 @@ bool Thumbnail::WriteRecord(const RecentConnection& connection, std::optional<Fi
   }
   if (WriteMetadata(path, record, modified)) return true;
   // A first save has no legacy source to finish the operation on restart.
-  if (mode == WriteMode::NewCredential && connection.remember_password)
+  if (mode == WriteMode::NewCredential && record.contains("credential_store"))
     credential_store::Remove(Purpose::Connection, CredentialTarget(connection.remote_id));
   return false;
 }
 
 bool Thumbnail::ReadRecord(const std::filesystem::path& path,
-                           RecentConnection* connection, ReadMode mode) {
+                           RecentConnection* connection, ReadMode mode, WriteMode* next_write) {
   std::ifstream input(path, std::ios::binary);
   auto record = nlohmann::json::parse(input, nullptr, false);
   input.close();
@@ -414,6 +493,7 @@ bool Thumbnail::ReadRecord(const std::filesystem::path& path,
         return false;
       if (mode == ReadMode::Metadata) {
         connection->remember_password = true;
+        if (next_write) *next_write = WriteMode::PreserveExisting;
         return true;
       }
       if (mode == ReadMode::List &&
@@ -458,15 +538,24 @@ bool Thumbnail::ReadRecord(const std::filesystem::path& path,
     const bool domain = lan::IsDnsName(connection->lan.address);
     const bool metadata_only = mode == ReadMode::Metadata || mode == ReadMode::Edit;
     const auto store = record.value("credential_store", "");
-    if (record.value("version", 0) >= 4) {
-      if (store == "forget") {
+    if (record.value("version", 0) >= 4 || store == "rejected") {
+      if (store == "pending" || store == "rejected") {
+        // Count it for cleanup, never for autofill, list display or import.
         connection->remember_password = mode == ReadMode::Metadata;
+        if (next_write) *next_write = WriteMode::Pending;
+        if (domain && mode == ReadMode::Edit)
+          connection->lan.fingerprint = record.value("spki_sha256", "");
+        if (mode == ReadMode::Import) return false;
+      } else if (store == "forget") {
+        connection->remember_password = mode == ReadMode::Metadata;
+        if (next_write) *next_write = WriteMode::PreserveExisting;
         if (mode == ReadMode::List &&
             credential_store::Remove(Purpose::Connection, CredentialTarget(connection->remote_id))) {
           record.erase("credential_store");
           WriteMetadata(path, record, std::filesystem::last_write_time(path));
         }
       } else if (store == "system") {
+        if (next_write) *next_write = WriteMode::System;
         if (domain) connection->lan.fingerprint = record.value("spki_sha256", "");
         connection->remember_password = metadata_only || mode == ReadMode::List ||
             LoadStoredPassword(CredentialTarget(connection->remote_id), *connection);
@@ -488,6 +577,7 @@ bool Thumbnail::ReadRecord(const std::filesystem::path& path,
         }
       }
       connection->remember_password = !encrypted.empty();
+      if (next_write && !encrypted.empty()) *next_write = WriteMode::PreserveExisting;
       if (!encrypted.empty() && !metadata_only) {
         connection->password = DecryptLegacyPassword(encrypted);
         connection->remember_password = ValidConnectionPassword(*connection);
@@ -495,7 +585,8 @@ bool Thumbnail::ReadRecord(const std::filesystem::path& path,
           connection->password.clear();
           if (mode == ReadMode::Import) return false;
         } else if ((mode == ReadMode::List || mode == ReadMode::Load) &&
-                   StoreVerified(CredentialTarget(connection->remote_id), *connection)) {
+                   StoreVerified(CredentialTarget(connection->remote_id), *connection) ==
+                       StoreResult::Verified) {
           record["version"] = 4;
           record["credential_store"] = "system";
           if (domain) record["spki_sha256"] = connection->lan.fingerprint;
@@ -578,7 +669,9 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
                                const std::string& host_name,
                                const std::string& password,
                                HostPlatform platform, const LanTarget* lan, uint64_t generation,
-                               uint64_t password_revision, bool preserve_password) {
+                               uint64_t password_revision, bool preserve_password,
+                               bool* password_failed) {
+  if (password_failed) *password_failed = false;
   // Do not update the credential store if its history record cannot be saved.
   if (!available_) return -1;
   std::lock_guard lock(mutex_);
@@ -590,9 +683,12 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
     return -1;
   RecentConnection connection;
   const auto path = std::filesystem::path(save_path_) / (remote_id + ".json");
-  const bool has_record = ReadRecord(path, &connection, ReadMode::Metadata);
-  if (!has_record) connection = {};
-  const auto mode = connection.remember_password ? WriteMode::PreviouslySaved : WriteMode::NewCredential;
+  WriteMode mode = WriteMode::NewCredential;
+  const bool has_record = ReadRecord(path, &connection, ReadMode::Metadata, &mode);
+  if (!has_record) {
+    connection = {};
+    mode = WriteMode::NewCredential;
+  }
   connection.remote_id = remote_id;
   if (!host_name.empty()) connection.remote_host_name = host_name;
   connection.lan = lan ? *lan : LanTarget{};
@@ -600,7 +696,7 @@ int Thumbnail::SaveToThumbnail(const char* nv12, int width, int height,
   connection.remember_password = !connection.password.empty();
   if (platform != HostPlatform::Unknown) connection.platform = platform;
   if (password_revision == password_revisions_[remote_id] && !(preserve_password && has_record)) {
-    if (!WriteRecord(connection, {}, mode)) return -1;
+    if (!WriteRecord(connection, {}, mode, password_failed)) return -1;
   } else {
     // A session opened before a manual edit can still update its preview and
     // host metadata, but it no longer owns the saved password or its TLS pin.

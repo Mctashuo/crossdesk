@@ -24,7 +24,7 @@
 "SRTP 已启用" = "SRT habilitado";
 "TLS 证书校验失败" = "Falha na verificação do certificado TLS";
 "TURN 中继" = "GIRAR relé";
-"上下滑动，可滑出按键范围" = "Deslize para cima e para baixo para sair do intervalo de teclas";
+"轻点可单击中键，上下滑动可滚动，长按后可拖动" = "Toque para clicar com o botão do meio, deslize para cima ou para baixo para rolar ou mantenha pressionado e arraste.";
 "丢包率" = "Taxa de perda";
 "中" = "Média";
 "优先保持画面流畅，带宽或编码压力较大时会更积极地降低分辨率。" = "Prioriza manter a imagem suave e reduzirá a resolução de forma mais agressiva quando a largura de banda ou a pressão de codificação forem altas.";
@@ -59,6 +59,9 @@
 "删除这条公告？" = "Excluir este anúncio?";
 "刷新公告" = "Anúncio de atualização";
 "剪贴板" = "Área de transferência";
+"双向自动同步文本剪贴板" = "Sincronizar texto automaticamente nos dois sentidos";
+"仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "Somente nesta sessão. Ao voltar ao app, o texto recém-copiado é enviado ao computador remoto. O texto copiado lá substitui o conteúdo da área de transferência local.";
+"无法访问剪贴板，请重试。" = "Não foi possível acessar a área de transferência. Tente novamente.";
 "剪贴板中没有文本" = "Nenhum texto na área de transferência";
 "剪贴板文本超过 128 KiB" = "O texto da área de transferência excede 128 KiB";
 "加载中…" = "Carregando…";
@@ -231,6 +234,8 @@
 "虚拟鼠标" = "Rato virtual";
 "固定虚拟鼠标指针" = "Fixar o ponteiro do mouse virtual";
 "固定指针" = "Fixar ponteiro";
+"跟随指针" = "Seguir ponteiro";
+"虚拟鼠标按键跟随指针" = "Os botões do mouse virtual seguem o ponteiro";
 "翻转滚轮方向" = "Inverter rolagem";
 "互换 Ctrl 与 Cmd" = "Trocar Ctrl e Cmd";
 "拖动虚拟鼠标" = "Mover o mouse virtual";
@@ -300,7 +305,7 @@
 "预览可能包含远程电脑上的个人或工作信息。开启后，每次连接会自动将一张画面保存在本机并显示在最近连接中。你可以随时关闭并清除。" = "As visualizações podem conter informações pessoais ou de trabalho do computador remoto. Após ligá-lo, cada conexão salvará automaticamente uma imagem na máquina e a exibirá nas conexões recentes. Você pode fechar e limpar a qualquer momento.";
 "高" = "Alta";
 "默认" = "Padrão";
-"手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。" = "Em sessões de tela cheia no celular, ative esta opção para acompanhar a orientação do aparelho ou desative-a para manter a tela na horizontal.";
+"手机全屏会话中，开启后画面随手机旋转，不受系统方向锁定影响。关闭后锁定当前方向。" = "Em sessões de tela cheia, a tela gira com o celular mesmo quando a rotação está bloqueada no sistema. Desative esta opção para manter a orientação atual.";
 "鼠标右键" = "Botão direito do mouse";
 "鼠标左键" = "Botão esquerdo do mouse";
 "鼠标控制" = "Controle do mouse";
@@ -423,7 +428,10 @@
 "游戏按键" = "Controles de jogo";
 "布局方案" = "Perfis de layout";
 "复制布局" = "Duplicar layout";
-"添加按键" = "Adicionar botão";
+"空白布局" = "Layout vazio";
+"方向摇杆" = "Direcional analógico";
+"添加控件" = "Adicionar controle";
+"点 + 添加控件，或点布局名称切换方案" = "Toque em + para adicionar controles ou no nome do layout para trocar de perfil";
 "上下切换编辑栏" = "Mover a barra de edição para cima ou para baixo";
 "重命名" = "Renomear";
 "名称无效或已存在" = "Use um nome curto e único";
@@ -460,7 +468,7 @@
 "锁屏并断开" = "Bloquear e desconectar";
 "其他控制端正在使用此设备" = "Outros dispositivos estão controlando este equipamento";
 "正在请求锁屏…" = "Solicitando o bloqueio da tela…";
-"未能确认锁屏，连接已保留。" = "Não foi possível confirmar o bloqueio. A conexão continua ativa.";
+"锁屏未成功，请手动锁屏后再断开连接。" = "Não foi possível bloquear a tela. Bloqueie-a manualmente antes de desconectar.";
 "强制中继连接" = "Forçar conexão do relé";
 "控制端" = "Controlador";
 "被控端" = "Host";
@@ -504,3 +512,13 @@
 "传输记录" = "Histórico de transferências";
 "暂无传输记录" = "Nenhuma transferência ainda";
 "已选 {0} 项" = "Seleção: {0}";
+"按键映射" = "Mapeamento de teclas";
+"本地按键" = "Tecla local";
+"远端按键" = "Tecla remota";
+"原始按键" = "Teclas originais";
+"恢复默认" = "Redefinir";
+"部分快捷键可能只在本机生效，远端不会响应。" = "Alguns atalhos podem funcionar apenas neste dispositivo.";
+"仅此设备" = "Só este dispositivo";
+"映射方案" = "Layout das teclas";
+"快捷键习惯" = "Atalhos habituais";
+"物理位置" = "Posição física";

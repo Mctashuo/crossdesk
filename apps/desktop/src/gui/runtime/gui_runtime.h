@@ -38,6 +38,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/announcement_inbox.h"
 #include "runtime/peer_event_handler.h"
 #include "runtime/peer_transport.h"
+#include "runtime/roughtime.h"
 #include "runtime/privacy_session_policy.h"
 #include "runtime/trusted_devices.h"
 #ifdef __APPLE__
@@ -108,6 +109,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void ReceiveCloudInvite(const nlohmann::json& message);
   std::shared_ptr<lan::Session> lan_connecting_;
   bool lan_stopping_ = false;
+  bool lan_waiting_for_time_ = false;
   bool stopping_ = false;
   std::chrono::steady_clock::time_point shutdown_report_at_{};
   struct LanController {
@@ -150,6 +152,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   int ConnectTo(const std::string& remote_id, const char* password,
                 bool remember_password, bool bypass_presence_check = false,
                 RemoteSession::StartMode mode = {});
+  void InitializeViewerPreferences(RemoteSession& session, std::string device);
+  void SaveToolbarPreference(RemoteSession& session, bool ToolbarPreferences::*setting, bool enabled);
   // UI thread: mute this receiver without stopping audio for other controllers.
   void MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
   void UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
@@ -191,6 +195,9 @@ class GuiRuntime : protected gui_detail::GuiState {
                                   const char* password, bool remember_password,
                                   RemoteSession::StartMode mode);
   bool CanRegisterDevice();
+  Roughtime roughtime_;
+  NetworkTimeStatus network_time_ = NetworkTimeStatus::System;
+  bool UpdateNetworkTime();
   void TickSignalReconnect();
   int ForceSignalReconnect(bool register_device = false);
 
@@ -216,6 +223,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void HandlePrivacy();
   void SyncPrivacyScreenSettings();
   void HandleScreenLock();
+  bool PrivacyDisplaysOff() const;
   bool HasOtherLockControllers() const {  // Caller holds connection_status_mutex_.
 #ifdef _WIN32
     if (frontend_lan_controller_ || (unattended_host_ && id_router_.HasGuiSessions())) return true;
@@ -305,9 +313,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   void WaitForSessionCleanup();
   std::shared_ptr<RemoteSession> FindRemoteSession(
       const std::string& remote_id);
+  enum class KeyboardSource { Physical, RemoteCommand };
   // UI thread: send mapped mouse/keyboard input to the current control target,
   // or every connected session while that target leads DeskHub group control.
-  void SendRemoteInput(RemoteAction action, float wheel_delta = 0, bool precise_scroll = false);
+  void SendRemoteInput(RemoteAction action, float wheel_delta = 0,
+                       bool precise_scroll = false, const std::string& relay_target = {},
+                       KeyboardSource source = KeyboardSource::Physical);
   InputOutcome ApplyRemoteInput(const std::string& remote_id, const RemoteAction& action);
   void HandleAutomation(const std::string& remote_id, const nlohmann::json& request);
   DesktopAutomation desktop_automation_;
@@ -356,6 +367,10 @@ class GuiRuntime : protected gui_detail::GuiState {
   PrivacyController privacy_;
   // Set before initializing callbacks; immutable for the process lifetime.
   bool unattended_host_ = false;
+#if CROSSDESK_HAS_DEVICE_CLI
+  bool UpdateMaintenanceActive() const;
+  bool device_cli_only_ = false;
+#endif
   bool managed_host_frontend_ = false;
   bool UsesHostMirror(const std::string& id) const;
 #ifdef _WIN32
@@ -464,6 +479,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   AnnouncementInbox announcements_;
   PrivacySessionPolicy privacy_sessions_;
   DisconnectLockPolicy disconnect_lock_;
+#ifdef _WIN32
+  std::shared_ptr<void> privacy_restore_hold_;  // connection_status_mutex_
+#endif
   struct PendingDisconnectLock {
     std::string id;
     uint32_t request;

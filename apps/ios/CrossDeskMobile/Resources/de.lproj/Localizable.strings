@@ -24,7 +24,7 @@
 "SRTP 已启用" = "SRTP enabled";
 "TLS 证书校验失败" = "Die Überprüfung des TLS-Zertifikats ist fehlgeschlagen";
 "TURN 中继" = "TURN-Relais";
-"上下滑动，可滑出按键范围" = "Nach oben und unten schieben, um aus dem Tastenbereich herauszurutschen";
+"轻点可单击中键，上下滑动可滚动，长按后可拖动" = "Tippen für einen Mittelklick, nach oben oder unten wischen zum Scrollen oder gedrückt halten und mit der mittleren Maustaste ziehen.";
 "丢包率" = "Verlustrate";
 "中" = "Mittel";
 "优先保持画面流畅，带宽或编码压力较大时会更积极地降低分辨率。" = "Priorisiert die Aufrechterhaltung eines flüssigen Bildes und reduziert die Auflösung stärker, wenn die Bandbreite oder der Codierungsdruck hoch ist.";
@@ -59,6 +59,9 @@
 "删除这条公告？" = "Diese Ankündigung löschen?";
 "刷新公告" = "Ankündigung aktualisieren";
 "剪贴板" = "Zwischenablage";
+"双向自动同步文本剪贴板" = "Zwischenablagetext automatisch in beide Richtungen synchronisieren";
+"仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "Nur für diese Sitzung. Bei der Rückkehr zur App wird neu kopierter Text an den Remotecomputer gesendet. Dort kopierter Text überschreibt die lokale Zwischenablage.";
+"无法访问剪贴板，请重试。" = "Kein Zugriff auf die Zwischenablage. Bitte erneut versuchen.";
 "剪贴板中没有文本" = "Kein Text in der Zwischenablage";
 "剪贴板文本超过 128 KiB" = "Der Text in der Zwischenablage ist größer als 128 KiB";
 "加载中…" = "Laden…";
@@ -231,6 +234,8 @@
 "虚拟鼠标" = "Virtuelle Maus";
 "固定虚拟鼠标指针" = "Virtuellen Mauszeiger fixieren";
 "固定指针" = "Zeiger fixieren";
+"跟随指针" = "Zeiger folgen";
+"虚拟鼠标按键跟随指针" = "Virtuelle Maustasten folgen dem Zeiger";
 "翻转滚轮方向" = "Scrollrichtung umkehren";
 "互换 Ctrl 与 Cmd" = "Ctrl und Cmd tauschen";
 "拖动虚拟鼠标" = "Virtuelle Maus verschieben";
@@ -300,7 +305,7 @@
 "预览可能包含远程电脑上的个人或工作信息。开启后，每次连接会自动将一张画面保存在本机并显示在最近连接中。你可以随时关闭并清除。" = "Vorschauen können persönliche oder geschäftliche Informationen vom Remote-Computer enthalten. Nach dem Einschalten speichert jede Verbindung automatisch ein Bild auf dem Gerät und zeigt es in den letzten Verbindungen an. Sie können jederzeit schließen und löschen.";
 "高" = "Hoch";
 "默认" = "Standard";
-"手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。" = "In Vollbildsitzungen auf dem Smartphone dreht sich der Bildschirm bei aktivierter Option mit dem Gerät. Bei deaktivierter Option bleibt er im Querformat.";
+"手机全屏会话中，开启后画面随手机旋转，不受系统方向锁定影响。关闭后锁定当前方向。" = "In Vollbildsitzungen dreht sich der Bildschirm mit dem Smartphone, auch wenn die Drehung im System gesperrt ist. Deaktivieren Sie diese Option, um die aktuelle Ausrichtung zu sperren.";
 "鼠标右键" = "Rechte Maustaste";
 "鼠标左键" = "Linke Maustaste";
 "鼠标控制" = "Maussteuerung";
@@ -423,7 +428,10 @@
 "游戏按键" = "Spielsteuerung";
 "布局方案" = "Layoutprofile";
 "复制布局" = "Layout duplizieren";
-"添加按键" = "Taste hinzufügen";
+"空白布局" = "Leeres Layout";
+"方向摇杆" = "Steuerknüppel";
+"添加控件" = "Steuerelement hinzufügen";
+"点 + 添加控件，或点布局名称切换方案" = "Auf + tippen, um Steuerelemente hinzuzufügen, oder auf den Namen, um das Layout zu wechseln";
 "上下切换编辑栏" = "Bearbeitungsleiste nach oben oder unten verschieben";
 "重命名" = "Umbenennen";
 "名称无效或已存在" = "Kurzen, eindeutigen Namen eingeben";
@@ -460,7 +468,7 @@
 "锁屏并断开" = "Sperren und trennen";
 "其他控制端正在使用此设备" = "Andere Geräte steuern dieses Gerät gerade";
 "正在请求锁屏…" = "Bildschirmsperre wird angefordert…";
-"未能确认锁屏，连接已保留。" = "Bildschirmsperre unbestätigt. Die Verbindung bleibt bestehen.";
+"锁屏未成功，请手动锁屏后再断开连接。" = "Bildschirmsperre fehlgeschlagen. Sperren Sie den Bildschirm vor dem Trennen manuell.";
 "强制中继连接" = "Relaisverbindung erzwingen";
 "控制端" = "Controller";
 "被控端" = "Host";
@@ -504,3 +512,13 @@
 "传输记录" = "Übertragungsverlauf";
 "暂无传输记录" = "Noch keine Übertragungen";
 "已选 {0} 项" = "{0} ausgewählt";
+"按键映射" = "Tastenbelegung";
+"本地按键" = "Lokale Taste";
+"远端按键" = "Entfernte Taste";
+"原始按键" = "Originaltasten";
+"恢复默认" = "Zurücksetzen";
+"部分快捷键可能只在本机生效，远端不会响应。" = "Manche Tastenkürzel funktionieren eventuell nur auf diesem Gerät.";
+"仅此设备" = "Nur dieses Gerät";
+"映射方案" = "Tastenlayout";
+"快捷键习惯" = "Gewohnte Tastenkürzel";
+"物理位置" = "Tastenpositionen";

@@ -8,12 +8,14 @@ import android.view.*;
 import android.widget.*;
 import java.io.File;
 import java.util.function.IntConsumer;
+import cn.crossdesk.mobile.VirtualMousePreference.Mode;
 import static cn.crossdesk.mobile.MobileUi.DANGER_FILL;
 
 /** Safe-area overlay: a draggable 54 dp orb, an adaptive menu and a docked keyboard. */
 @android.annotation.SuppressLint("ViewConstructor")
 final class SessionControls extends FrameLayout {
     interface Actions {
+        default void keyboardMapping() {}
         void disconnect(); void display(); void clipboard(); void key(int code);
         void chord(int code,int[] modifiers); void shortcut(int code); void text(String value); void mute(); void mouse();
         /** Toggles the virtual mouse bar and saves the choice for later sessions. */
@@ -27,6 +29,7 @@ final class SessionControls extends FrameLayout {
         default void displayResolution(RemoteDisplayResolutions.Mode mode) { }
         void sendFile(); void saveFile(File file); void secureAttention();
         default void releasePhysicalKeys() { }
+        default boolean preImeKey(KeyEvent event) { return false; }
         default void toggleMicrophone() { }
         default void togglePrivacy() { }
     }
@@ -39,7 +42,7 @@ final class SessionControls extends FrameLayout {
     private final RemoteKeyboard keyboard;
     private final IntConsumer keyboardInsetChanged;
     private VirtualMouseBar mouseBar;
-    private boolean mouseVisible = true, pictureInPicture;
+    private boolean regularMouseVisible = true, gameMouseVisible, pictureInPicture;
     private ScrollView menuScroll;
     private int menuColumns=3;
     private final ViewTreeObserver.OnGlobalLayoutListener legacyKeyboardLayout=this::legacyKeyboardLayout;
@@ -150,6 +153,17 @@ final class SessionControls extends FrameLayout {
     void setRelative(boolean value){relative=value;if(menu!=null&&menuPage.equals("controls"))openMenu("controls");}
     void setHostPlatform(String platform){
         keyboard.setPlatform(platform);
+        macHost = "macos".equals(platform);
+        knownHost = !platform.isEmpty() && !"unknown".equals(platform);
+    }
+    private boolean macHost, knownHost;
+    static final String SWAP_MAC_CTRL_CMD_KEY = "swapMacCtrlCmd";
+    boolean swapMacCtrlCmd() {
+        return macHost && !gameActive && inputDefaults != null && inputDefaults.getBoolean(SWAP_MAC_CTRL_CMD_KEY, false);
+    }
+    @Override public boolean dispatchKeyEventPreIme(KeyEvent event) {
+        // A local IME may consume a hardware key before Activity.dispatchKeyEvent.
+        return (keyboard.editor.isFocused() && actions.preImeKey(event)) || super.dispatchKeyEventPreIme(event);
     }
     private NativeSession gameSession;
     private RemoteVideoView gameVideo;
@@ -158,6 +172,8 @@ final class SessionControls extends FrameLayout {
     private static final int EDIT_GAME_CONTROLS = 14;
     private static final int PIN_POINTER = 16;
     private static final int INVERT_WHEEL = 17;
+    private static final int FOLLOW_POINTER = 18;
+    private static final int KEYBOARD_MAPPING = 19;
     boolean gameModeActive() { return gameActive; }
     boolean toggleGameMouse() {
         return gameActive && gamePad.toggleGameMouse();
@@ -172,6 +188,7 @@ final class SessionControls extends FrameLayout {
         gameSession = session;
         gameVideo = video;
         inputDefaults = defaults;
+        gameMouseVisible = defaults.getBoolean(VirtualMousePreference.GAME_KEY, false);
         if (!session.isViewOnly() && defaults.getBoolean("gameMode", false)) setGameActive(true);
         refreshTouchCapability();
         video.setStreamFrameRate(settings.applied.frameRate);
@@ -229,12 +246,19 @@ final class SessionControls extends FrameLayout {
         if (active != gameActive) actions.releasePhysicalKeys();
         gameActive = active;
         gameVideo.setGameMode(gameActive);
+        gameVideo.setMouseBarMode(active ? Mode.FOLLOW : new VirtualMousePreference(inputDefaults).mode());
         if (gamePad == null) {
-            gamePad = new GamePadView(getContext(), gameSession, gameVideo, this::acceptsGameInput);
-            addView(gamePad, 0, new LayoutParams(-1, -1));
+            gamePad = new GamePadView(getContext(), gameSession, gameVideo, this::acceptsGameInput, this::positionMouse);
+            // Sibling layers let Android split simultaneous touches between the bar and the pad.
+            FrameLayout safeArea = (FrameLayout) gameVideo.getParent();
+            safeArea.addView(gamePad, safeArea.indexOfChild(gameVideo) + 1, new LayoutParams(-1, -1));
         }
         if (!active) gamePad.setEditing(false);
-        gamePad.setVisibility(gameActive && waiting.getVisibility() == GONE ? VISIBLE : GONE);
+        updateGamePadVisibility();
+    }
+    private void updateGamePadVisibility() {
+        if (gamePad != null)
+            gamePad.setVisibility(gameActive && !pictureInPicture && waiting.getVisibility() == GONE ? VISIBLE : GONE);
     }
     void attachMouseBar(FrameLayout safeArea, int controlsIndex, VirtualMouseBar bar) {
         mouseBar=bar;
@@ -247,15 +271,30 @@ final class SessionControls extends FrameLayout {
     void setPictureInPicture(boolean value){
         pictureInPicture=value;
         if(value){cancelMouseInput();closeMenu();closeKeyboard();}
-        setVisibility(value?GONE:VISIBLE);positionMouse();updateOrbIdleTimer();
+        setVisibility(value?GONE:VISIBLE);updateGamePadVisibility();positionMouse();updateOrbIdleTimer();
     }
-    private void toggleMouse(){cancelMouseInput();closeMenu();actions.virtualMouse();}
-    /** The preference is owned by the activity so the settings page shares it. */
-    void setVirtualMouseVisible(boolean value){if(mouseVisible==value)return;mouseVisible=value;positionMouse();}
+    private boolean mouseVisible() { return gameActive ? gameMouseVisible : regularMouseVisible; }
+    private void toggleMouse() {
+        cancelMouseInput();
+        if (gameActive) {
+            gameMouseVisible = !gameMouseVisible;
+            inputDefaults.edit().putBoolean(VirtualMousePreference.GAME_KEY, gameMouseVisible).apply();
+        } else {
+            actions.virtualMouse();
+        }
+        closeMenu();
+    }
+    /** Outside games the activity shares this preference with the settings page. */
+    void setVirtualMouseVisible(boolean value) {
+        if (regularMouseVisible == value) return;
+        regularMouseVisible = value;
+        positionMouse();
+    }
     private void positionMouse(){
         if(mouseBar==null)return;
         boolean visible = gameSession != null && !gameSession.isViewOnly() &&
-                VirtualMousePreference.shown(mouseVisible, gameActive, pictureInPicture, waiting.getVisibility() != GONE);
+                VirtualMousePreference.shown(mouseVisible(), gameActive && gamePad.isEditing(),
+                        pictureInPicture, waiting.getVisibility() != GONE);
         if (!visible) {
             if (mouseBar.getVisibility() == VISIBLE) cancelMouseInput();
             mouseBar.setVisibility(GONE);
@@ -268,7 +307,7 @@ final class SessionControls extends FrameLayout {
         // Keep the pointer and viewport geometry while the panel temporarily hides the bar.
         mouseBar.setVisibility(menu == null ? VISIBLE : INVISIBLE);
     }
-    void refreshMicrophone() { if (menu != null && menuPage.equals("controls")) openMenu("controls"); }
+    void refreshSessionControls() { if (menu != null && menuPage.equals("controls")) openMenu("controls"); }
     void setMuted(boolean value){muted=value;if(menu!=null&&menuPage.equals("controls"))openMenu("controls");}
     boolean acceptsTouchpadScroll() { return menu == null && waiting.getVisibility() == GONE; }
     boolean acceptsRemappedMouseButton() {
@@ -281,7 +320,7 @@ final class SessionControls extends FrameLayout {
         else if (gameActive && gameVideo.gameMouseCaptured()) gameVideo.releaseMouse();
         else closeKeyboard();
     }
-    void videoSize(int width,int height){waiting.setVisibility(GONE);if(gameActive)gamePad.setVisibility(VISIBLE);positionMouse();}
+    void videoSize(int width,int height){waiting.setVisibility(GONE);updateGamePadVisibility();positionMouse();}
     void resetVideoStatistics(){statistics(new RemoteNetworkStatistics.Snapshot(network.report,0,0,0,Double.NaN,network.rtt,network.remoteEncoder,network.localDecoder,network.host,network.captureMethod));}
     void statistics(RemoteNetworkStatistics.Snapshot value){network=value;renderNetwork();}
     void videoSettings(RemoteVideoSettings value){
@@ -418,19 +457,22 @@ final class SessionControls extends FrameLayout {
             }
         }
         if(page.equals("controls")){
-            boolean pinned = inputDefaults != null && inputDefaults.getBoolean(VirtualMousePreference.FIXED_POINTER_KEY, false);
+            VirtualMousePreference mouse = new VirtualMousePreference(inputDefaults);
+            Mode mode = inputDefaults == null ? Mode.MANUAL : mouse.mode();
+            boolean pinned = mode == Mode.PINNED;
+            boolean follows = mode == Mode.FOLLOW;
             boolean inverted = inputDefaults != null && inputDefaults.getBoolean(VirtualMousePreference.INVERT_WHEEL_KEY, false);
-            String[] labels={L10n.tr("键盘"),mouseVisible?L10n.tr("收起鼠标"):L10n.tr("虚拟鼠标"),relative?L10n.tr("相对鼠标"):L10n.tr("绝对鼠标"),L10n.tr("显示器"),L10n.tr("画面设置"),muted?L10n.tr("静音"):L10n.tr("声音"),L10n.tr("文件传输"),L10n.tr("网络状态"),L10n.tr("剪贴板"),L10n.tr("隐私屏"),L10n.tr(gameActive?"退出游戏模式":"游戏模式"),L10n.tr("原生触控"),L10n.tr("仅观看"),L10n.tr("自动旋转屏幕"),L10n.tr("编辑游戏按键"),
+            String[] labels={L10n.tr("键盘"),mouseVisible()?L10n.tr("收起鼠标"):L10n.tr("虚拟鼠标"),relative?L10n.tr("相对鼠标"):L10n.tr("绝对鼠标"),L10n.tr("显示器"),L10n.tr("画面设置"),muted?L10n.tr("静音"):L10n.tr("声音"),L10n.tr("文件传输"),L10n.tr("网络状态"),L10n.tr("剪贴板"),L10n.tr("隐私屏"),L10n.tr(gameActive?"退出游戏模式":"游戏模式"),L10n.tr("原生触控"),L10n.tr("仅观看"),L10n.tr("自动旋转屏幕"),L10n.tr("编辑游戏按键"),
                     L10n.tr(gameSession != null && gameSession.microphoneSharing ? "停止共享麦克风" :
-                            gameSession != null && gameSession.microphonePending() ? "连接中…" : "共享麦克风"), L10n.tr("固定指针"), L10n.tr("翻转滚轮方向")};
-            String[] icons={"keyboard","mouse","mouse","display","sliders","audio","folder","chart","clipboard","eye","gamepad","mouse","monitor_eye","rotate","settings","microphone","cursor_lock","invert_wheel"};
+                            gameSession != null && gameSession.microphonePending() ? "连接中…" : "共享麦克风"), L10n.tr("固定指针"), L10n.tr("翻转滚轮方向"), L10n.tr("跟随指针"), L10n.tr("按键映射")};
+            String[] icons={"keyboard","mouse","mouse","display","sliders","audio","folder","chart","clipboard","eye","gamepad","mouse","monitor_eye","rotate","settings","microphone","cursor_lock","invert_wheel","cursor_follow","keyboard"};
             Runnable[] clicks={()->{closeMenu();toggleKeyboard();},this::toggleMouse,actions::mouse,actions::display,()->openMenu("video"),actions::mute,()->openMenu("files"),()->openMenu("network"),actions::clipboard,actions::togglePrivacy,this::toggleGame,this::toggleNativeTouch,this::toggleViewOnly,
                     () -> { actions.setAutoRotate(!actions.autoRotate()); openMenu("controls"); },
                     () -> { closeMenu(); gamePad.setEditing(true); }, actions::toggleMicrophone,
                     () -> {
                         float startAngle = pointerShackle.getRotationY();
                         gameVideo.setFixedMousePointer(!pinned);
-                        inputDefaults.edit().putBoolean(VirtualMousePreference.FIXED_POINTER_KEY, !pinned).apply();
+                        mouse.setMode(pinned ? Mode.MANUAL : Mode.PINNED);
                         openMenu("controls");
                         if (pointerShackle != null) {
                             pointerShackle.setRotationY(startAngle);
@@ -441,31 +483,46 @@ final class SessionControls extends FrameLayout {
                         gameVideo.setInvertWheel(!inverted);
                         inputDefaults.edit().putBoolean(VirtualMousePreference.INVERT_WHEEL_KEY, !inverted).apply();
                         openMenu("controls");
-                    }};
+                    },
+                    () -> {
+                        Mode next = follows ? Mode.MANUAL : Mode.FOLLOW;
+                        gameVideo.setMouseBarMode(next);
+                        mouse.setMode(next);
+                        openMenu("controls");
+                    },
+                    () -> { closeMenu(); actions.releasePhysicalKeys(); actions.keyboardMapping(); }};
             menuColumns=controlColumns();
             java.util.List<Integer> visibleControls=new java.util.ArrayList<>();
-            int[] controlOrder = {12, 0, 1, PIN_POINTER, INVERT_WHEEL, 2, 11, 10, EDIT_GAME_CONTROLS, 3, 4, 13, 5, 15, 8, 6, 7, 9};
+            int[] controlOrder = {12, 0, 1, PIN_POINTER, FOLLOW_POINTER, INVERT_WHEEL, KEYBOARD_MAPPING, 2, 11, 10, EDIT_GAME_CONTROLS, 3, 4, 13, 5, 15, 8, 6, 7, 9};
             for (int index : controlOrder) {
                 if (index == EDIT_GAME_CONTROLS && !gameActive) continue;
-                if (index == PIN_POINTER && (gameActive || gameVideo == null)) continue;
+                if ((index == PIN_POINTER || index == FOLLOW_POINTER) && (gameActive || gameVideo == null)) continue;
                 if (index == INVERT_WHEEL && gameVideo == null) continue;
+                if (index == KEYBOARD_MAPPING && (!knownHost || gameActive)) continue;
+
                 if (index == 12 && gameSession == null) continue;
                 if (gameSession != null && gameSession.isViewOnly() &&
                         index != 3 && index != 4 && index != 5 && index != 7 && index != 12 && index != 13) continue;
                 if (index == 15 && (gameSession == null || !gameSession.supportsMicrophone)) continue;
                 if (index == 11 && (gameSession == null || !gameSession.supportsNativeTouch())) continue;
                 if (index == 2 && gameVideo != null && (gameVideo.nativeTouchEnabled() || gameVideo.pointerPinned())) continue;
-                if(gameActive&&index<=2)continue;
-                if (index == 9 && !privacy.desktopAvailable) continue;
-                visibleControls.add(index);
+                if (gameActive && (index == 0 || index == 2 || index == INVERT_WHEEL)) continue;
+                if (index == 9 && !privacy.desktopAvailable()) continue;
+                // Fill the last column with the wheel so the pointer modes share a row.
+                if (index == INVERT_WHEEL && visibleControls.indexOf(PIN_POINTER) == menuColumns - 1)
+                    visibleControls.add(menuColumns - 1, index);
+                else visibleControls.add(index);
             }
             int controlCount=visibleControls.size();
             for(int row=0;row<(controlCount+menuColumns-1)/menuColumns;row++){LinearLayout line=ui.row();for(int col=0;col<menuColumns;col++){int position=row*menuColumns+col;if(position>=controlCount){View spacer=new View(getContext());LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,ui.dp(52),1);if(col>0)p.leftMargin=ui.dp(7);line.addView(spacer,p);continue;}int index=visibleControls.get(position);LinearLayout control=ui.column();control.setGravity(Gravity.CENTER);control.setBackground(ui.background(ui.dark?ui.control:0xFFF0F0F2,10));MobileUi.Icon icon=ui.icon(icons[index],ui.ink);
                     control.addView(index == PIN_POINTER ? pointerLockIcon(icon, pinned) : icon, ui.size(19,19));
                     ui.gap(control,4);TextView caption=ui.text(labels[index],10,false);caption.setMaxLines(2);caption.setAutoSizeTextTypeUniformWithConfiguration(8,10,1,android.util.TypedValue.COMPLEX_UNIT_SP);caption.setGravity(Gravity.CENTER);control.addView(caption);control.setContentDescription(labels[index]);control.setClickable(true);control.setFocusable(true);control.setOnClickListener(v->clicks[index].run());
-                    if ((index == 11 && gameVideo.nativeTouchEnabled()) || (index == 12 && gameSession.isViewOnly())
+                    if ((index == 1 && gameActive && gameMouseVisible)
+                            || (index == 11 && gameVideo.nativeTouchEnabled()) || (index == 12 && gameSession.isViewOnly())
+                            || (index == 8 && gameSession != null && gameSession.clipboardSync.enabled())
                             || (index == 15 && gameSession.microphoneSharing) || (index == 13 && actions.autoRotate())
-                            || (index == PIN_POINTER && pinned) || (index == INVERT_WHEEL && inverted)) {
+                            || (index == PIN_POINTER && pinned) || (index == FOLLOW_POINTER && follows)
+                            || (index == INVERT_WHEEL && inverted)) {
                         control.setSelected(true);
                         control.setBackground(ui.background(ui.accentSurface,10));
                     }
@@ -505,7 +562,7 @@ final class SessionControls extends FrameLayout {
         updateOrbIdleTimer();
     }
     private void renderPrivacy(){
-        boolean showPrivacy = privacy.desktopAvailable && (gameSession == null || !gameSession.isViewOnly());
+        boolean showPrivacy = privacy.desktopAvailable() && (gameSession == null || !gameSession.isViewOnly());
         if (menu != null && menuPage.equals("controls") && (privacyButton != null) != showPrivacy) {
             openMenu("controls");return;
         }

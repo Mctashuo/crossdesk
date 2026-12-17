@@ -8,6 +8,7 @@
 #include <remote_action.h>
 #include <app_version.h>
 #include <stream_names.h>
+#include <web_clipboard_protocol.h>
 #include <display_stream_id.h>
 #include <nlohmann/json.hpp>
 #include <array>
@@ -24,6 +25,7 @@
 #include "microphone_input.h"
 #include <mobile_game_input.h>
 #include <mobile_game_layout.h>
+#include <mobile_keyboard_mapping.h>
 #include <mobile_id_proxy.h>
 #include <mobile_cursor_presentation.h>
 #include "mobile_direct_connection.h"
@@ -82,19 +84,23 @@ struct Session {
   std::mutex render_mutex, cursor_mutex;
   mobile_controller::MobileCursorPresentation cursor;
   RemoteCursorShape published_shape = RemoteCursorShape::default_cursor;
-
   std::shared_ptr<const CapturedCursorImage> published_bitmap;
 
   // Keep event submission ordered across RTC callbacks and local input.
-  void PublishCursor() {
+  void PublishCursor(bool position_update = false) {
     const auto shape = cursor.Shape();
     const auto bitmap = cursor.Bitmap(shape);
-    if (shape == published_shape && bitmap == published_bitmap) return;
+    const bool appearance_changed = shape != published_shape || bitmap != published_bitmap;
+    // A heartbeat can confirm a position ignored during a local drag. A late
+    // bitmap or shape-only packet must never replay that position as input.
+    if (!appearance_changed && !position_update) return;
+    const auto& state = cursor.State();
+    const auto position = HostCursorPositionFor(state, bool(bitmap));
     Environment scope;
     auto* env = scope.env;
     if (!env || stopping) return;
     jintArray colors = nullptr;
-    if (bitmap) {
+    if (appearance_changed && bitmap) {
       std::vector<jint> argb(size_t(bitmap->width) * bitmap->height);
       for (size_t i = 0; i < argb.size(); ++i) {
         const auto* p = &bitmap->rgba[i * 4];
@@ -108,7 +114,9 @@ struct Session {
       env->CallVoidMethod(owner, cursor_method, static_cast<jint>(shape), colors,
           bitmap ? static_cast<jint>(bitmap->width) : 0, bitmap ? static_cast<jint>(bitmap->height) : 0,
           bitmap ? bitmap->hotspot_x : 0, bitmap ? bitmap->hotspot_y : 0,
-          bitmap ? cursor.DisplayScale(*bitmap) : 1.f);
+          appearance_changed && bitmap ? cursor.DisplayScale(*bitmap) : 1.f,
+          static_cast<jboolean>(appearance_changed), static_cast<jboolean>(position_update),
+          position.display_id, state.x, state.y, position.x, position.y);
     if (colors) env->DeleteLocalRef(colors);
     if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
     published_shape = shape;
@@ -149,6 +157,7 @@ struct Session {
     });
   }
   std::set<int> pressed_keys;
+  mobile_controller::MobileKeyboardMapping physical_keyboard;
   enum class ButtonState { up, absolute_down, relative_down };
   std::array<ButtonState, 3> buttons{};
   void TrackMouseButton(int flag, ButtonState down_state) {
@@ -306,7 +315,8 @@ void Data(const char* data, size_t size, const char* sender, size_t sender_size,
         ctx->owner->PublishCursor();
       } else if (name == kMouseStream && action.type == ControlType::cursor_state) {
         std::lock_guard lock(ctx->owner->cursor_mutex);
-        if (ctx->owner->cursor.Observe(action.cs)) ctx->owner->PublishCursor();
+        if (ctx->owner->cursor.Observe(action.cs))
+          ctx->owner->PublishCursor(action.cs.position_update);
       }
       FreeRemoteAction(action);
     }
@@ -341,7 +351,8 @@ void Data(const char* data, size_t size, const char* sender, size_t sender_size,
       FreeRemoteAction(action);
     }
   }
-  if (name == kClipboardStream) ctx->owner->Event(6, data, size);
+  if (name == kClipboardStream && web_clipboard::ValidText({data, size}, kMaxClipboardBytes))
+    ctx->owner->Event(6, data, size);
 }
 void Audio(const char* data, size_t size, const char*, size_t,
            const char* stream, size_t stream_size, void* user) {
@@ -434,7 +445,7 @@ void RenderVideo(Session* s, VideoPicture picture) {
   thread_local Environment scope;
   if (size_changed) {
     s->width = w; s->height = h;
-    s->Event(5, {{"width", w}, {"height", h}});
+    s->Event(5, {{"width", w}, {"height", h}, {"display", s->display.load()}});
   }
   // Measure through display submission, using MiniRTC's calibrated capture clock.
   const auto now = MiniRtcGetSystemTimeMicros(s->controller);
@@ -533,7 +544,7 @@ extern "C" JNIEXPORT jlong JNICALL JNI_METHOD(nCreate)(
     s->owner = env->NewGlobalRef(owner);
     auto cls = env->GetObjectClass(owner);
     s->event_method = env->GetMethodID(cls, "onNativeEvent", "(I[B)V");
-    s->cursor_method = env->GetMethodID(cls, "onNativeCursor", "(I[IIIIIF)V");
+    s->cursor_method = env->GetMethodID(cls, "onNativeCursor", "(I[IIIIIFZZIFFFF)V");
     s->audio_method = env->GetMethodID(cls, "onNativeAudio", "([B)V");
     s->frame_method = env->GetMethodID(cls, "onNativeVideoFrame", "(JDII)V");
     auto proxy_field = env->GetFieldID(cls, "signalingProxy", "Ljava/lang/String;");
@@ -680,10 +691,11 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nTouch)(
   session->Send(kMouseStream, frame.to_json());
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPointer)(
-    JNIEnv*, jclass, jlong handle, jfloat x, jfloat y, jint flag, jint wheel) {
+    JNIEnv*, jclass, jlong handle, jfloat x, jfloat y, jint flag, jint wheel, jboolean compatibility_click) {
   auto* s = From(handle); if (!s || flag < 0 || flag > 8) return;
   RemoteAction action{}; action.type = mouse;
   action.m = {std::clamp(x, 0.f, 1.f), std::clamp(y, 0.f, 1.f), wheel, static_cast<MouseFlag>(flag)};
+  action.mouse_click_compatibility = compatibility_click;
   s->game_pointer.x = action.m.x; s->game_pointer.y = action.m.y;
   s->NotePointerInput();
   s->TrackMouseButton(flag, Session::ButtonState::absolute_down);
@@ -712,13 +724,31 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPointerRelative)(
   s->TrackMouseButton(flag, Session::ButtonState::relative_down);
   if (!s->GameHoldsMouseButton(flag)) s->Send(kMouseStream, message);
 }
-extern "C" JNIEXPORT void JNICALL JNI_METHOD(nKey)(JNIEnv*, jclass, jlong handle, jint key, jboolean down) {
-  auto* s = From(handle); if (!s) return;
+extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(keyboardMapping)(JNIEnv* env, jclass, jstring request) {
+  const auto result = mobile_controller::UpdateKeyboardMapping(String(env, request));
+  return env->NewStringUTF(result.c_str());
+}
+
+static void SendKey(Session* s, int key, bool down) {
   RemoteAction action{}; action.type = keyboard;
   action.k = {static_cast<size_t>(key), 0, false, down ? key_down : key_up};
   if (down) s->pressed_keys.insert(key); else s->pressed_keys.erase(key);
   s->Send(kKeyboardStream, action.to_json());
 }
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nKey)(JNIEnv*, jclass, jlong handle, jint key, jboolean down) {
+  auto* s = From(handle); if (!s) return;
+  for (const auto& held : s->physical_keyboard.Held())
+    if (KeyChord::Family(held.key_value) == KeyChord::Family(key)) return;
+  SendKey(s, key, down);
+}
+
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPhysicalKey)(
+    JNIEnv* env, jclass, jlong handle, jint key, jboolean down, jstring profile, jboolean swap) {
+  auto* s = From(handle); if (!s || key <= 0 || key > 255) return;
+  for (const auto& edge : s->physical_keyboard.Apply(key, down, String(env, profile), swap))
+    SendKey(s, edge.key.key_value, edge.down);
+}
+
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nText)(JNIEnv* env, jclass, jlong handle, jbyteArray bytes) {
   auto* s = From(handle); if (!s || !bytes) return;
   const auto size = env->GetArrayLength(bytes);
@@ -824,6 +854,7 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nFileBrowser)(
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jlong handle) {
   auto* s = From(handle);
   if (!s || s->stopping) return false;
+  s->Send(kKeyboardStream, s->physical_keyboard.Heartbeat(s->game));
   s->browser.Tick();
   s->files.Pump();
   return s->files.Sending();

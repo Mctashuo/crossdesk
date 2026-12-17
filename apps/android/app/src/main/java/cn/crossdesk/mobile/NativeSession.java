@@ -1,5 +1,6 @@
 package cn.crossdesk.mobile;
 
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
@@ -30,7 +31,7 @@ final class NativeSession implements AutoCloseable {
         void connected();
         void ended(String reason);
         void data(JSONObject message);
-        default void cursorChanged(int shape, RemoteCursorBitmap bitmap) { }
+        default void cursorChanged(int shape, RemoteCursorBitmap bitmap, boolean positionUpdate) { }
         void videoSize(int width, int height);
         void clipboard(String text);
         void statistics(RemoteNetworkStatistics.Snapshot value);
@@ -56,6 +57,7 @@ final class NativeSession implements AutoCloseable {
     private final Context context;
     private final String cacheDirectory;
     private volatile Listener listener;
+    final ClipboardSync clipboardSync;
     private final SecretStore secrets;
     private final RemoteResolutionStore resolutionStore;
     static final String PROXY_PREFERENCE = "signalingProxy";
@@ -93,6 +95,7 @@ final class NativeSession implements AutoCloseable {
     }
     private boolean signalReady, joining, started;
     private volatile boolean connected, supportsTextInput, supportsRelativeMouse, supportsNativeTouch, supportsNativePen;
+    private volatile boolean prefersImeKeys;
     private volatile RemoteMouseInput.WheelBackend wheelBackend = RemoteMouseInput.WheelBackend.DEFAULT;
     RemoteMouseInput.WheelBackend wheelBackend() { return wheelBackend; }
     // Checked on submission so releases queued before switching retain their RTC order.
@@ -103,6 +106,7 @@ final class NativeSession implements AutoCloseable {
         viewOnly = value;
         files.pauseSending(value);
         if (value) {
+            clipboardSync.setEnabled(false);
             downloadPending = false;
             execute(() -> nFileBrowser(handle, null, false, false));
             stopMicrophone();
@@ -272,17 +276,37 @@ final class NativeSession implements AutoCloseable {
     }
     int cursorShape; // Main-thread state survives Activity recreation.
     RemoteCursorBitmap cursorBitmap;
+    int cursorDisplay = -1;
+    int frameDisplay = -1;
+    float cursorX, cursorY;
     private int touchDisplay;
     final RemotePrivacyScreen privacyScreen = new RemotePrivacyScreen();
     private int signalState;
     private volatile long signalGeneration;
     private boolean presenceRequested;
     private volatile boolean closed;
-    private Runnable pendingCursor;
+    private boolean cursorPosted, pendingPositionUpdate;
+    private int pendingCursorDisplay;
+    private float pendingCursorX, pendingCursorY;
+    private Runnable pendingAppearance;
     private final Runnable applyCursor = () -> {
-        Runnable latest;
-        synchronized (this) { latest = pendingCursor; pendingCursor = null; }
-        if (!closed && latest != null) latest.run();
+        Runnable appearance;
+        boolean positionUpdate;
+        synchronized (this) {
+            cursorPosted = false;
+            appearance = pendingAppearance;
+            pendingAppearance = null;
+            positionUpdate = pendingPositionUpdate;
+            pendingPositionUpdate = false;
+            if (positionUpdate) {
+                cursorDisplay = pendingCursorDisplay;
+                cursorX = pendingCursorX;
+                cursorY = pendingCursorY;
+            }
+        }
+        if (closed) return;
+        if (appearance != null) appearance.run();
+        listener.cursorChanged(cursorShape, cursorBitmap, positionUpdate);
     };
     private Surface surface;
     // Owned by RTC along with the native peer and display selection.
@@ -334,6 +358,8 @@ final class NativeSession implements AutoCloseable {
 
     NativeSession(Context context, String host, int port, String remote, String password, Listener listener) {
         this.context = context.getApplicationContext(); this.listener = listener;
+        clipboardSync = new ClipboardSync(this.context.getSystemService(ClipboardManager.class),
+                this::sendAutomaticClipboard, error -> this.listener.controlFeedback(error));
         cacheDirectory = this.context.getCacheDir().getAbsolutePath();
         this.host = host; this.port = port; this.remote = remote; this.password = password;
         forceRelay = this.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -534,17 +560,21 @@ final class NativeSession implements AutoCloseable {
                     JSONObject info=event.optJSONObject("host_info");
                     if(info!=null){
                         String version = info.optString("app_version");
-                        networkStatistics.receiveHost(info.optString("platform"), nValidAppVersion(version) ? version : "");
+                        String platform = info.optString("platform");
+                        networkStatistics.receiveHost(platform, nValidAppVersion(version) ? version : "");
                         // The first audio request can arrive before the host admits this controller.
                         AudioPlayer player = audio;
                         if (player != null) nControl(handle, 2, player.isEnabled() ? 1 : 0);
                         supportsFileBrowser = info.optBoolean("supports_file_browser");
                         if (!supportsFileBrowser) nFileBrowser(handle, null, false, false);
+                        // Older Macs accept text but cannot report an active input method.
+                        prefersImeKeys = "windows".equals(platform) ||
+                                ("macos".equals(platform) && info.optBoolean("prefers_ime_keys", true));
                         supportsTextInput=info.optBoolean("supports_text_input",false);
                         supportsNativePen = info.optBoolean("supports_native_pen", false);
                         supportsNativeTouch = info.optBoolean("supports_native_touch", false);
                         supportsRelativeMouse = info.optBoolean("supports_relative_mouse", false);
-                        if ("linux".equals(info.optString("platform"))) {
+                        if ("linux".equals(platform)) {
                             // Linux hosts predating the backend hint use the X11 wheel convention here.
                             wheelBackend = info.optBoolean("uses_wayland_pointer")
                                     ? RemoteMouseInput.WheelBackend.WAYLAND : RemoteMouseInput.WheelBackend.X11;
@@ -579,7 +609,11 @@ final class NativeSession implements AutoCloseable {
                 }
                 else if (type == 5) {
                     int width = event.getInt("width"), height = event.getInt("height");
-                    ui(() -> listener.videoSize(width, height));
+                    int display = event.getInt("display");
+                    ui(() -> {
+                        frameDisplay = display;
+                        listener.videoSize(width, height);
+                    });
                 } else if (type == 7) networkStatistics.receive(new RemoteNetworkStatistics.Report(event),RemoteNetworkStatistics.now());
                 else if (type == 8 && signalReady) ui(() -> listener.announcement(event));
                 else if (type == 9 && signalReady && presenceRequested) {
@@ -603,18 +637,25 @@ final class NativeSession implements AutoCloseable {
             }
         });
     }
-    // Native owns the bounded image cache. Keep just the latest appearance
-    // between UI turns, including a null bitmap when falling back to a shape.
+    // A move must not displace a pending bitmap change before the UI runs.
     @SuppressWarnings("unused") private synchronized void onNativeCursor(
-            int shape, int[] colors, int width, int height, int hotX, int hotY, float scale) {
+            int shape, int[] colors, int width, int height, int hotX, int hotY, float scale,
+            boolean appearanceChanged, boolean positionUpdate, int display,
+            float x, float y, float visualX, float visualY) {
         if (closed) return;
-        boolean schedule = pendingCursor == null;
-        pendingCursor = () -> {
+        // Only the viewer uses glyph offsets. Mouse input needs the exact hotspot.
+        boolean viewer = viewOnly;
+        if (positionUpdate || viewer) {
+            pendingPositionUpdate = true;
+            pendingCursorDisplay = display;
+            pendingCursorX = viewer ? visualX : x;
+            pendingCursorY = viewer ? visualY : y;
+        }
+        if (appearanceChanged) pendingAppearance = () -> {
             cursorShape = shape;
             cursorBitmap = colors == null ? null : new RemoteCursorBitmap(colors, width, height, hotX, hotY, scale);
-            listener.cursorChanged(shape, cursorBitmap);
         };
-        if (schedule) main.post(applyCursor);
+        if (!cursorPosted) cursorPosted = main.post(applyCursor);
     }
     @SuppressWarnings("unused") private void onNativeAudio(byte[] pcm) {
         AudioPlayer player = audio;
@@ -656,9 +697,9 @@ final class NativeSession implements AutoCloseable {
             scheduleFirstFrameRetry(1);
         });
     }
-    void pointer(float x, float y, int flag, int wheel) {
+    void pointer(float x, float y, int flag, int wheel, boolean compatibilityClick) {
         if (viewOnly) return;
-        execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel); });
+        execute(() -> { if (connected) nPointer(handle, x, y, flag, wheel, compatibilityClick); });
     }
     void pointerRelative(int flag, float dx, float dy, int wheel) {
         if (viewOnly) return;
@@ -666,8 +707,10 @@ final class NativeSession implements AutoCloseable {
             if (connected && supportsRelativeMouse) nPointerRelative(handle, flag, dx, dy, wheel);
         });
     }
+    static native String keyboardMapping(String request);
     static native String gameLayout(byte[] request);
     boolean supportsTextInput() { return supportsTextInput; }
+    boolean prefersImeKeys() { return prefersImeKeys; }
     boolean supportsNativeTouch() { return supportsNativeTouch; }
     boolean supportsNativePen() { return supportsNativePen; }
     void touch(float[] points, boolean pen) {
@@ -685,9 +728,9 @@ final class NativeSession implements AutoCloseable {
                 nGameInput(handle, control, x, y, binding, supportsRelativeMouse);
         });
     }
-    void key(int code, boolean down) {
+    void key(int code, boolean down, String profile, boolean swap) {
         if (viewOnly) return;
-        execute(() -> { if (connected) nKey(handle, code, down); });
+        execute(() -> { if (connected) nPhysicalKey(handle, code, down, profile, swap); });
     }
     void chord(int code, int[] addedModifiers, boolean releaseKey) {
         if (viewOnly || closed || !connected) return;
@@ -720,6 +763,7 @@ final class NativeSession implements AutoCloseable {
         return true;
     }
     void control(int type, int value) {
+        if (type == 4 && frameDisplay != value) frameDisplay = -1;
         AudioPlayer player = audio;
         if (type == 2 && player != null) player.setEnabled(value != 0);
         execute(() -> {
@@ -744,11 +788,21 @@ final class NativeSession implements AutoCloseable {
             privacyScreen.failed(request);listener.privacyChanged();
         });});
     }
-    void sendClipboard(byte[] bytes, java.util.function.Consumer<Boolean> completion) {
-        if (viewOnly) return;
+    private void sendAutomaticClipboard(String value) {
+        sendClipboard(value, error -> {
+            if (!error.isEmpty() && clipboardSync.enabled()) listener.controlFeedback(error);
+        });
+    }
+
+    void sendClipboard(String value, java.util.function.Consumer<String> completion) {
+        if (viewOnly || closed) return;
+        if (value.isEmpty()) { completion.accept(L10n.tr("剪贴板中没有文本")); return; }
+        if (value.indexOf(0) >= 0) { completion.accept(L10n.tr("指令发送失败，请重试")); return; }
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_CLIPBOARD_BYTES) { completion.accept(L10n.tr("剪贴板文本超过 128 KiB")); return; }
         execute(() -> {
             boolean sent = !viewOnly && connected && nClipboard(handle, bytes);
-            ui(() -> completion.accept(sent));
+            ui(() -> completion.accept(sent ? "" : L10n.tr("指令发送失败，请重试")));
         });
     }
     void secureAttention() {
@@ -780,6 +834,7 @@ final class NativeSession implements AutoCloseable {
     }
     @Override public void close() {
         if (closed) return;
+        clipboardSync.setEnabled(false);
         cancelWindowsUnlock();
         closed = true; files.close(); main.removeCallbacks(lockTimeout); main.removeCallbacks(timeout);main.removeCallbacks(statisticsTick);
         RTC.execute(() -> {
@@ -807,9 +862,10 @@ final class NativeSession implements AutoCloseable {
     private static native boolean nWindowsUnlock(long handle, String target, byte[] password, boolean blank);
     private static native void nReady(long handle,String appVersion,byte[] displayResolutions);
     private static native void nTouch(long handle, int display, float[] points, boolean pen);
-    private static native void nPointer(long handle, float x, float y, int flag, int wheel);
+    private static native void nPointer(long handle, float x, float y, int flag, int wheel, boolean compatibilityClick);
     private static native void nGameInput(long handle, int control, float x, float y, int binding, boolean relative);
     private static native void nPointerRelative(long handle,int flag,float dx,float dy,int wheel);
+    private static native void nPhysicalKey(long handle, int code, boolean down, String profile, boolean swap);
     private static native void nKey(long handle, int code, boolean down);
     private static native void nText(long handle,byte[] text);
     private static native void nMicrophone(long handle, long request, boolean windows);

@@ -173,6 +173,7 @@ class CrossDeskServiceHost {
   bool session_helper_report_lock_app_visible_ = false;
   bool session_helper_report_logon_ui_visible_ = false;
   bool session_helper_report_consent_ui_visible_ = false;
+  bool session_helper_report_ui_processes_complete_ = false;
   bool session_helper_report_secure_desktop_active_ = false;
   bool session_helper_report_credential_ui_visible_ = false;
   bool session_helper_report_unlock_ui_visible_ = false;
@@ -214,6 +215,8 @@ ServiceRegistrationState QueryCrossDeskServiceRegistration(
 // Shared by the installer and CrossDesk.exe --service-install. Returns a
 // Win32 exit code, including failures before the SCM is reached.
 int RunServiceInstallCommand(const std::wstring& binary_path);
+// Both CLI entry points must hold the service and GUI leases during cleanup.
+int RunServicePurgeCommand(bool include_app_data);
 bool InstallCrossDeskService(const std::wstring& binary_path);
 bool InstallCrossDeskService(const std::wstring& binary_path, DWORD start_type);
 // Switch between boot and on-demand start; a missing service counts as

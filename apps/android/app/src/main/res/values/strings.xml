@@ -57,6 +57,8 @@
     <string name="text_d087671ca7df7f0f" formatted="false">"Delete this announcement?"</string>
     <string name="text_33e7584cd5c252d7" formatted="false">"Refresh announcement"</string>
     <string name="text_8c10e2c1728ddf8e" formatted="false">"Clipboard"</string>
+    <string name="text_942ec7468150ec6c" formatted="false">"Auto-sync clipboard text both ways"</string>
+    <string name="text_90d6c18906df36df" formatted="false">"This session only. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard."</string>
     <string name="text_517405bc78cc0f2f" formatted="false">"No text in clipboard"</string>
     <string name="text_4927a53bcc886afb" formatted="false">"Loading…"</string>
     <string name="text_af90a08fec8ee28d" formatted="false">"Load more"</string>
@@ -242,7 +244,10 @@
     <string name="text_dffd0c12b8f27247" formatted="false">"Virtual mouse"</string>
     <string name="text_f19f31f1b0abe41d" formatted="false">"Pin the virtual mouse pointer"</string>
     <string name="text_0650ffea68a34cf3" formatted="false">"Pin pointer"</string>
+    <string name="text_b6cd8dc78a0aa7dd" formatted="false">"Follow pointer"</string>
+    <string name="text_98bb56f75aa477fa" formatted="false">"Virtual mouse buttons follow the pointer"</string>
     <string name="text_2e567e3045bf92aa" formatted="false">"Reverse scroll direction"</string>
+    <string name="text_7d1a4301da31092e" formatted="false">"Swap Ctrl and Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Drag virtual mouse"</string>
     <string name="text_62c199f37bf95869" formatted="false">"The remote privacy screen was unlocked using the local shortcut. Lock it again to restore privacy and disable local shortcut unlocking."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"The controlled version is too low, please upgrade to the latest version."</string>
@@ -253,7 +258,7 @@
     <string name="text_5c34f7d0e2124dca" formatted="false">"Licenses and copyright notices"</string>
     <string name="text_e24134b643a17975" formatted="false">"The license and copyright notice are available offline."</string>
     <string name="text_5e7628f043ce71d0" formatted="false">"Device identity failed to save, please check secure storage"</string>
-    <string name="text_5d35ee0d7945fcbc" formatted="false">"Device identity and selected saved access passwords are encrypted using Android Keystore. Connection records are only saved locally and are not included in device backup. The clipboard contents are cleared when the session is ended. Stay in session with picture-in-picture or connected notifications after leaving the app, and disconnect within the app or notifications."</string>
+    <string name="text_c7b97577fad7a3bd" formatted="false">"Device identity and selected saved access passwords are encrypted using Android Keystore. Connection records are only saved locally and are not included in device backup. The app clears cached remote clipboard text when the session ends. Stay in session with picture-in-picture or connected notifications after leaving the app, and disconnect within the app or notifications."</string>
     <string name="text_df3d58c7d84b85f2" formatted="false">"Settings"</string>
     <string name="text_4f8771952222a011" formatted="false">"Settings, there is a new version"</string>
     <string name="text_f4f712d5be91721a" formatted="false">"Access password"</string>
@@ -325,11 +330,12 @@
     <string name="text_3beca60bd0c654f7" formatted="false">"Previews may contain personal or work information from the remote computer. After turning it on, each connection will automatically save a picture on the machine and display it in recent connections. You can close and clear at any time."</string>
     <string name="text_b1c27820fec23edb" formatted="false">"High"</string>
     <string name="text_844b8cc8dff7c1d8" formatted="false">"Default"</string>
-    <string name="text_373755be8efae9c8" formatted="false">"In full-screen phone sessions, turn this on to follow the phone’s orientation or off to stay in landscape."</string>
+    <string name="text_e81c126513d33985" formatted="false">"In full-screen phone sessions, the screen rotates with your phone even when rotation lock is on. Turn this off to lock the current orientation."</string>
     <string name="text_1184a97edd8e1646" formatted="false">"Right mouse button, press and drag, release to end dragging"</string>
     <string name="text_926eaa3af0b5e48e" formatted="false">"Left mouse button, press and drag, release to end dragging"</string>
     <string name="text_269f39a07b4a4e01" formatted="false">"Mouse control"</string>
-    <string name="text_cba62aeeb4a63a23" formatted="false">"Mouse wheel, slide up and down to slide out of the key range"</string>
+    <string name="text_d2f8a08c376d2e9f" formatted="false">"Mouse wheel"</string>
+    <string name="text_9ec9daaf1a540f60" formatted="false">"Tap to middle-click, swipe up or down to scroll, or hold and drag with the middle button."</string>
     <string name="text_9aa238fc6121dede" formatted="false">", packet loss rate "</string>
     <string name="text_0b5d16c21095fe10" formatted="false">", send "</string>
     <string name="text_ba9a792d063a8c86" formatted="false">", password saved"</string>
@@ -453,7 +459,10 @@
     <string name="text_66dadd5c95cfa114" formatted="false">"Game controls"</string>
     <string name="text_a1d97a75d8ac35a1" formatted="false">"Layout profiles"</string>
     <string name="text_4891f08cd3ff1895" formatted="false">"Duplicate layout"</string>
-    <string name="text_48952d45d053879f" formatted="false">"Add button"</string>
+    <string name="text_43de059481c7c684" formatted="false">"Blank layout"</string>
+    <string name="text_7345d127b36e33a0" formatted="false">"Directional stick"</string>
+    <string name="text_7be0d8216f325b13" formatted="false">"Add control"</string>
+    <string name="text_df29d41a73d0a06d" formatted="false">"Tap + to add controls or tap the layout name to switch profiles"</string>
     <string name="text_d536afe77907ed12" formatted="false">"Move the toolbar between the top and bottom"</string>
     <string name="text_0d0cbac2eee54113" formatted="false">"Rename"</string>
     <string name="text_1eab42ae106362d7" formatted="false">"Use a shorter, unique name"</string>
@@ -492,7 +501,7 @@
     <string name="text_563e96f5c3806409" formatted="false">"Lock and disconnect"</string>
     <string name="text_cb448b26e6e4220f" formatted="false">"Other controllers are using this device"</string>
     <string name="text_03a6c091cc4ad892" formatted="false">"Requesting screen lock…"</string>
-    <string name="text_e0b8bcd2c9b2d98d" formatted="false">"Screen lock unconfirmed. You are still connected."</string>
+    <string name="text_10da4d058869f01c" formatted="false">"Screen lock failed. Lock the remote device manually before disconnecting."</string>
     <string name="text_7ed8f91d833e03eb" formatted="false">"Force relay connection"</string>
     <string name="text_46fb6889281c6f75" formatted="false">"Controller"</string>
     <string name="text_19e8822a72232927" formatted="false">"Host"</string>
@@ -529,4 +538,14 @@
     <string name="text_589de1433cbfdab4" formatted="false">"Transfer history"</string>
     <string name="text_990f283d1b1d7b57" formatted="false">"No transfers yet"</string>
     <string name="text_95d30bca39245514" formatted="false">"{0} selected"</string>
+    <string name="text_97e6c6efe610a2a8" formatted="false">"Key mapping"</string>
+    <string name="text_e4c24e53534cd7ed" formatted="false">"Local key"</string>
+    <string name="text_b30ccd369e3fbd40" formatted="false">"Remote key"</string>
+    <string name="text_cec21e5d37685cee" formatted="false">"Original keys"</string>
+    <string name="text_ba2e93e73037c71e" formatted="false">"Reset"</string>
+    <string name="text_f35bed5b917f8286" formatted="false">"Some shortcuts may work only on this device."</string>
+    <string name="text_08730d895d4df14a" formatted="false">"This device only"</string>
+    <string name="text_52abc59bf420f8ec" formatted="false">"Key layout"</string>
+    <string name="text_ef145fe3ff2aa710" formatted="false">"Familiar shortcuts"</string>
+    <string name="text_4c27174b03b8e495" formatted="false">"Physical positions"</string>
 </resources>

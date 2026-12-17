@@ -8,6 +8,24 @@ final class RemotePhysicalKeyboard {
 
     var shortcutHeld: Bool { held.values.contains { [0x11, 0x12, 0x5B].contains($0) } }
 
+    // Both the video surface and the system keyboard's text field can own focus.
+    // Route a release to the original owner even if the host changed input methods.
+    @MainActor
+    func unhandledPresses(_ presses: Set<UIPress>, down: Bool,
+                          allowNewPress: (UIKeyboardHIDUsage) -> Bool = { _ in true }) -> Set<UIPress> {
+        var remaining = presses
+        // UIKit can deliver a chord in one set. Send modifiers first on press and last on release.
+        for modifier in [down, !down] {
+            for press in presses {
+                guard let usage = press.key?.keyCode,
+                      (0xE0...0xE7).contains(usage.rawValue) == modifier,
+                      held[usage] != nil || (down && allowNewPress(usage)) else { continue }
+                if update(usage, down: down) { remaining.remove(press) }
+            }
+        }
+        return remaining
+    }
+
     @discardableResult
     func update(_ usage: UIKeyboardHIDUsage, down: Bool) -> Bool {
         guard let code = held[usage] ?? windowsCode(usage) else { return false }
@@ -38,7 +56,20 @@ final class RemotePhysicalKeyboard {
         return swapCtrlAndCommand
     }
 
-    private func windowsCode(_ usage: UIKeyboardHIDUsage) -> UInt? {
+    var mappedTypingKeys = Set<Int>()
+    var mappedShortcuts = Set<Int>()
+
+    func mapped(_ usage: UIKeyboardHIDUsage) -> Bool {
+        guard !mappedTypingKeys.isEmpty, let code = windowsCode(usage) else { return false }
+        if held.values.contains(where: { mappedShortcuts.contains(Int($0)) }) { return true }
+        var mask = 0
+        for (bit, key) in [17, 16, 18, 91].enumerated() {
+            if held.values.contains(UInt(key)) { mask |= 1 << bit }
+        }
+        return mappedTypingKeys.contains(Int(code)) || mappedTypingKeys.contains(Int(code) | (mask << 16))
+    }
+
+    func windowsCode(_ usage: UIKeyboardHIDUsage) -> UInt? {
         let raw = UInt(usage.rawValue)
         switch raw {
         case 0x04...0x1D: return 0x41 + raw - 0x04 // A–Z

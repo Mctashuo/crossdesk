@@ -296,6 +296,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
                          {"y", action.m.y},
                          {"s", action.m.s},
                          {"flag", action.m.flag}};
+      if (action.mouse_click_compatibility && !action.m.relative && action.m.flag == MouseFlag::left_up)
+        object["mouse"]["compat_click"] = true;
       if ((action.m.flag == MouseFlag::wheel_vertical || action.m.flag == MouseFlag::wheel_horizontal)
           && action.m.wheel_delta != 0) {
         object["mouse"]["wheel_delta"] = action.m.wheel_delta;
@@ -378,6 +380,10 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
                      {"hotspot_x", image.hotspot_x}, {"hotspot_y", image.hotspot_y},
                      {"scale_factor", image.scale_factor}, {"encoding", "png"},
                      {"data", image.data}});
+      // Keep the PNG usable by peers with the original message size limit.
+      if (!image.and_xor_mask.empty() &&
+          image.and_xor_mask.size() <= kMaxCursorImageBase64 - image.data.size())
+        object["and_xor_mask"] = image.and_xor_mask;
       break;
     }
     case ControlType::video_codec_status:
@@ -456,6 +462,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"local_unlock_revision", action.ps.local_unlock_revision}};
       if (action.ps.physical_displays_off)
         object["privacy_status"]["physical_displays_off"] = true;
+      if (action.ps.supported && action.ps.lock_screen_supported)
+        object["privacy_status"]["lock_screen_supported"] = true;
       break;
     case ControlType::host_infomation: {
       json displays = json::array();
@@ -503,6 +511,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
           {"supports_clipboard_images", action.i.supports_clipboard_images},
           {"file_clipboard_version", action.i.file_clipboard_version},
           {"supports_cursor_image", action.i.supports_cursor_image}};
+      if (action.prefers_ime_keys.has_value())
+        object["host_info"]["prefers_ime_keys"] = *action.prefers_ime_keys;
       if (action.lock_on_disconnect.has_value()) {
         object["host_info"]["lock_on_disconnect"] = *action.lock_on_disconnect;
         if (action.other_controllers_connected) object["host_info"]["other_controllers_connected"] = true;
@@ -595,6 +605,8 @@ bool RemoteAction::FromJson(const std::string& json_string,
           return false;
         output.m.wheel_delta = static_cast<int>(wheel_delta);
         output.m.relative = mouse.value("relative", false);
+        output.mouse_click_compatibility = !output.m.relative && output.m.flag == MouseFlag::left_up &&
+                                           mouse.value("compat_click", false);
         int64_t display = -1;
         if (mouse.contains("display") && (output.m.relative ||
             !ReadInteger(mouse, "display", 0, kMaxResolutionDisplays - 1, display))) return false;
@@ -680,6 +692,10 @@ bool RemoteAction::FromJson(const std::string& json_string,
         image.scale_factor = object.value("scale_factor", 1.0f);
         image.data = object.at("data").get<std::string>();
         if (!ValidCursorImage(image)) return false;
+        const auto mask = object.find("and_xor_mask");
+        if (mask != object.end() && mask->is_string() &&
+            mask->get_ref<const std::string&>().size() <= kMaxCursorImageBase64 - image.data.size())
+          image.and_xor_mask = mask->get<std::string>();
         output.cursor_bitmap = std::move(image);
         break;
       }
@@ -862,6 +878,8 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.ps.remote_paused = status.at("remote_paused").get<bool>();
         output.ps.physical_displays_off = output.ps.state == PrivacyState::on &&
             status.value("physical_displays_off", json{}) == true;
+        output.ps.lock_screen_supported = output.ps.supported &&
+            status.value("lock_screen_supported", json{}) == true;
         output.ps.revision = status.at("revision").get<uint32_t>();
         output.ps.local_unlock_revision = 0;
         if (const auto event = status.find("local_unlock_revision"); event != status.end()) {
@@ -879,6 +897,10 @@ bool RemoteAction::FromJson(const std::string& json_string,
         ResetHostInfo(output.i);
         owns_host_info = true;
         const auto& host_info_object = object.at("host_info");
+        output.prefers_ime_keys.reset();
+        if (auto it = host_info_object.find("prefers_ime_keys");
+            it != host_info_object.end() && it->is_boolean())
+          output.prefers_ime_keys = it->get<bool>();
         output.lock_on_disconnect.reset();
         if (auto it = host_info_object.find("lock_on_disconnect"); it != host_info_object.end() && it->is_boolean())
           output.lock_on_disconnect = it->get<bool>();

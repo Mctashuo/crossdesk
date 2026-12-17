@@ -51,8 +51,6 @@ jobs:
     # Resolve the date once for every desktop build and the release job.
     steps:
       - uses: actions/checkout@v5
-      - name: Check shared client version
-        run: python3 scripts/version.py check client
       - name: Resolve desktop version
         id: version
         shell: bash
@@ -99,6 +97,12 @@ jobs:
             VERSION_NUM="v${VERSION_BASE}-${BUILD_DATE}"
           fi
 
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            python3 scripts/version.py check client --release "${VERSION_NUM}"
+          else
+            python3 scripts/version.py check client
+          fi
+
           echo "version=${VERSION_NUM}" >> "$GITHUB_OUTPUT"
           echo "Desktop version: ${VERSION_NUM}"
 
@@ -109,6 +113,7 @@ jobs:
     env:
       LEGAL_VERSION: ${{ needs.prepare-version.outputs.version }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -124,6 +129,10 @@ jobs:
 
     container:
       image: ${{ matrix.image }}
+      # Authenticate the pull before the job starts on shared runners.
+      credentials:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
       options: --user root
 
     steps:
@@ -232,7 +241,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       VERSION_NUM: ${{ needs.prepare-version.outputs.version }}
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
       EXPECTED_MACOS_SDK: "26.5"
       MACOS_SIGNING_REQUIRED: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.sign_macos) }}
     strategy:
@@ -242,13 +251,13 @@ jobs:
           - arch: x64
             binary_arch: x86_64
             runner: macos-26-intel
-            cache-key: intel-macos26-xcode26.6-min14
+            cache-key: intel-macos26-xcode26.6-min13
             out-dir: ./build/macosx/x86_64/release/crossdesk
             package_script: ./apps/desktop/scripts/macos/pkg_x64.sh
           - arch: arm64
             binary_arch: arm64
             runner: macos-26
-            cache-key: arm-macos26-xcode26.6-min14
+            cache-key: arm-macos26-xcode26.6-min13
             out-dir: ./build/macosx/arm64/release/crossdesk
             package_script: ./apps/desktop/scripts/macos/pkg_arm64.sh
 

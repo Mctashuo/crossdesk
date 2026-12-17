@@ -477,6 +477,8 @@ struct Mobile {
           changed: (i: number) => this.controller?.setVirtualMouseVisible(i === 0) })
         this.SettingsToggle(tr("固定虚拟鼠标指针"), this.state.fixedMousePointer, '',
           (value: boolean) => this.controller?.setFixedMousePointer(value))
+        this.SettingsToggle(tr("虚拟鼠标按键跟随指针"), this.state.mouseBarFollowsPointer, '',
+          (value: boolean) => this.controller?.setMouseBarFollowsPointer(value))
         this.SettingsToggle(tr("翻转滚轮方向"), this.state.invertWheel, '',
           (value: boolean) => this.controller?.setInvertWheel(value))
         this.SettingsToggle(tr("游戏模式"), this.state.gameMode, '', (value: boolean) => this.controller?.setGameMode(value))
@@ -513,7 +515,7 @@ struct Mobile {
       this.SectionTitle(tr("屏幕方向"))
       Column() {
         this.SettingsToggle(tr("自动旋转屏幕"), this.state.autoRotate,
-          tr("手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。"),
+          tr("手机全屏会话中，开启后画面随手机旋转，不受系统方向锁定影响。关闭后锁定当前方向。"),
           (value: boolean) => this.controller?.setAutoRotate(value))
       }.padding({ left: 16, right: 16, top: 4, bottom: 4 }).width('100%').backgroundColor(this.theme.surface)
         .borderRadius(26).border({ width: 0.5, color: this.theme.line })
@@ -850,7 +852,7 @@ struct Mobile {
   }
   private disconnectMessage(): string {
     if (this.state.disconnectLockRequest !== 0) return tr("正在请求锁屏…");
-    if (this.state.disconnectLockFailed) return tr("未能确认锁屏，连接已保留。");
+    if (this.state.disconnectLockFailed) return tr("锁屏未成功，请手动锁屏后再断开连接。");
     if (this.state.lockOnDisconnect === true) return tr("所有控制端断开后锁屏");
     if (this.state.lockOnDisconnect === false && !this.state.viewOnly && this.state.otherControllersConnected)
       return tr("其他控制端正在使用此设备");

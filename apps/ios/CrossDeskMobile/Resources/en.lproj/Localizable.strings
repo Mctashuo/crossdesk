@@ -24,7 +24,7 @@
 "SRTP 已启用" = "SRTP enabled";
 "TLS 证书校验失败" = "TLS certificate verification failed";
 "TURN 中继" = "TURN relay";
-"上下滑动，可滑出按键范围" = "Slide up and down to slide out of the key range";
+"轻点可单击中键，上下滑动可滚动，长按后可拖动" = "Tap to middle-click, swipe up or down to scroll, or hold and drag with the middle button.";
 "丢包率" = "Loss Rate";
 "中" = "Medium";
 "优先保持画面流畅，带宽或编码压力较大时会更积极地降低分辨率。" = "Prioritizes keeping the picture smooth, and will reduce resolution more aggressively when bandwidth or encoding pressure is high.";
@@ -59,6 +59,9 @@
 "删除这条公告？" = "Delete this announcement?";
 "刷新公告" = "Refresh announcement";
 "剪贴板" = "Clipboard";
+"双向自动同步文本剪贴板" = "Auto-sync clipboard text both ways";
+"仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。" = "This session only. When you return, newly copied text is sent to the remote computer. Text copied there replaces your local clipboard.";
+"无法访问剪贴板，请重试。" = "Cannot access the clipboard. Please try again.";
 "剪贴板中没有文本" = "No text in clipboard";
 "剪贴板文本超过 128 KiB" = "Clipboard text exceeds 128 KiB";
 "加载中…" = "Loading…";
@@ -231,6 +234,8 @@
 "虚拟鼠标" = "Virtual mouse";
 "固定虚拟鼠标指针" = "Pin the virtual mouse pointer";
 "固定指针" = "Pin pointer";
+"跟随指针" = "Follow pointer";
+"虚拟鼠标按键跟随指针" = "Virtual mouse buttons follow the pointer";
 "翻转滚轮方向" = "Reverse scroll direction";
 "互换 Ctrl 与 Cmd" = "Swap Ctrl and Cmd";
 "拖动虚拟鼠标" = "Drag virtual mouse";
@@ -300,7 +305,7 @@
 "预览可能包含远程电脑上的个人或工作信息。开启后，每次连接会自动将一张画面保存在本机并显示在最近连接中。你可以随时关闭并清除。" = "Previews may contain personal or work information from the remote computer. After turning it on, each connection will automatically save a picture on the machine and display it in recent connections. You can close and clear at any time.";
 "高" = "High";
 "默认" = "Default";
-"手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。" = "In full-screen phone sessions, turn this on to follow the phone’s orientation or off to stay in landscape.";
+"手机全屏会话中，开启后画面随手机旋转，不受系统方向锁定影响。关闭后锁定当前方向。" = "In full-screen phone sessions, the screen rotates with your phone even when rotation lock is on. Turn this off to lock the current orientation.";
 "鼠标右键" = "Right mouse button";
 "鼠标左键" = "Left mouse button";
 "鼠标控制" = "Mouse control";
@@ -423,7 +428,10 @@
 "游戏按键" = "Game controls";
 "布局方案" = "Layout profiles";
 "复制布局" = "Duplicate layout";
-"添加按键" = "Add button";
+"空白布局" = "Blank layout";
+"方向摇杆" = "Directional stick";
+"添加控件" = "Add control";
+"点 + 添加控件，或点布局名称切换方案" = "Tap + to add controls or tap the layout name to switch profiles";
 "上下切换编辑栏" = "Move the toolbar between the top and bottom";
 "重命名" = "Rename";
 "名称无效或已存在" = "Use a shorter, unique name";
@@ -460,7 +468,7 @@
 "锁屏并断开" = "Lock and disconnect";
 "其他控制端正在使用此设备" = "Other controllers are using this device";
 "正在请求锁屏…" = "Requesting screen lock…";
-"未能确认锁屏，连接已保留。" = "Screen lock unconfirmed. You are still connected.";
+"锁屏未成功，请手动锁屏后再断开连接。" = "Screen lock failed. Lock the remote device manually before disconnecting.";
 "强制中继连接" = "Force relay connection";
 "控制端" = "Controller";
 "被控端" = "Host";
@@ -504,3 +512,13 @@
 "传输记录" = "Transfer history";
 "暂无传输记录" = "No transfers yet";
 "已选 {0} 项" = "{0} selected";
+"按键映射" = "Key mapping";
+"本地按键" = "Local key";
+"远端按键" = "Remote key";
+"原始按键" = "Original keys";
+"恢复默认" = "Reset";
+"部分快捷键可能只在本机生效，远端不会响应。" = "Some shortcuts may work only on this device.";
+"仅此设备" = "This device only";
+"映射方案" = "Key layout";
+"快捷键习惯" = "Familiar shortcuts";
+"物理位置" = "Physical positions";

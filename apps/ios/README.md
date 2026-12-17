@@ -16,11 +16,23 @@ remain available. The native archive excludes GUPnP and its HTTP/XML dependencie
 
 ## Touch controls for games
 
-Open **Game mode** in the floating session menu. The stick defaults to WASD and supports diagonals. Action buttons can bind to keyboard keys or mouse buttons and default to LMB, RMB, Space and R. On a Windows, macOS or Linux host advertising relative mouse input, swipe open space to turn or drag while holding LMB or RMB to turn as you fire or aim. Older hosts and HarmonyOS PCs can also use the stick and action buttons. Mouse buttons then click at the controller’s current pointer position.
+Open **Game mode** in the floating session menu. The first time you play, **Blank layout** leaves the screen clear of game controls. Game mode remembers your last layout.
+
+Tap **Virtual mouse** in the floating menu. In game mode, the pointer always moves with the panel when you drag its top strip. Swipe open space to turn as usual. The panel hides while you edit game controls. Game mode starts with the panel hidden and remembers its visibility separately.
+
+To use the **WASD** preset, tap **Edit game controls** in the floating menu, then tap the layout name in the toolbar and choose **WASD**. This preset includes a stick that supports diagonal movement and four buttons for LMB, RMB, Space and R.
+
+On a Windows, macOS or Linux host advertising relative mouse input, swipe open space to turn or drag while holding LMB or RMB to turn as you fire or aim. Older hosts and HarmonyOS PCs can also use the stick and action buttons. Mouse buttons then click at the controller’s current pointer position.
 
 On a host that supports touch input, tap a waypoint outside the controls in **Game mode**, even while holding the stick. Swipe open space to turn. To drag the map or pinch to zoom, also turn on **Native touch**. The game then handles gestures outside the controls, and you can drag LMB or RMB to turn on hosts with relative mouse input.
 
-In the floating menu, tap **Edit game controls** next to **Exit game mode**. Tap a button or the stick to select it. A yellow outline and percentage mark the selection. Drag it to move it, or pinch with two fingers to resize from 50% to 300%. Lift either finger to save. Tap the selected control again to change its bindings, enter a precise size or remove an action button. Each profile remembers the size of each control. Use **+** to add keyboard or mouse buttons. Each profile can have as many action buttons as you need. Drag buttons or the stick to the top edge of the screen. If the toolbar covers a control, tap the up and down arrows to move the toolbar between the top and bottom. Tap the checkmark to resume play. The **Layout profiles** menu lets you duplicate, name and switch between up to 12 profiles on this device.
+Use **Edit game controls** to customize the layout for each game.
+
+- Tap **+** to add a directional stick, a keyboard key or a mouse button. Each layout supports one stick and any number of action buttons.
+- Tap a control to select it. A yellow outline and percentage mark the selection. Drag it anywhere on the screen, including the top edge, or pinch to resize it from 50% to 300%. Lift either finger to save.
+- Tap the selected control again to change its bindings, enter a precise size or delete it. Adding the stick back to the same layout restores its position, size and bindings.
+- Tap the layout name to open **Layout profiles**. You can duplicate, rename and switch between up to 12 profiles on this device.
+- If the toolbar covers a control, tap the up and down arrows to move it to the other edge. Tap the checkmark to resume play.
 
 ## Trusted device authentication
 
@@ -303,24 +315,31 @@ Resizing to a smaller window restores the windowed layout. When you maximize
 the window again, iPadOS may overlay the status bar on the video. Leaving the
 session restores the system bars.
 
-On iPhone, **Auto-rotate screen** follows the phone’s orientation by default.
-Turning it off locks the current landscape orientation. If the phone is in
-portrait, the session rotates to landscape and locks there. Change this setting
-from the session control menu or Settings → Session settings → Screen orientation. Both use the
-selected device’s preferences when enabled and the global defaults otherwise.
-Leaving a session restores portrait. iPad keeps its system orientation.
+On iPhone, **Auto-rotate screen** is on by default. The session rotates
+between portrait and either landscape orientation even when Portrait
+Orientation Lock is on. CrossDesk uses the accelerometer locally while the
+session is in the foreground and leaves the system setting unchanged.
+If the accelerometer is unavailable, rotation follows the system setting.
+Turn off auto-rotation in the session menu to lock the current
+orientation, including portrait. You can also lock portrait before connecting
+in Settings → Session settings → Screen orientation. Reconnecting restores
+the saved orientation for the selected device or the global default if
+device-specific settings are off. Leaving a session restores portrait.
+iPad keeps its system orientation.
 
 ## External keyboard and mouse
 
-With the remote desktop visible, use an attached keyboard directly. Key presses,
-releases and shortcuts go to the remote computer. Open the system keyboard panel
-to use the iPad or iPhone input method for text composition.
+With the remote desktop visible, use an attached keyboard directly. A Mac or
+Windows input method can compose hardware keystrokes even with the system
+keyboard panel open. On-screen typing and dictation still use the iPad or
+iPhone input method. Finish or cancel any local composition first.
 
-When controlling Windows or Linux, turn on **Swap Ctrl and Cmd** in the
-floating menu to send Command as Ctrl and Control as Win or Super. For example,
-Command+C sends Ctrl+C. The switch is off by default and affects only external
-keyboards. CrossDesk saves it in the active device profile or in the global
-preferences if the device has no profile.
+Open **Key mapping** in the floating menu to adjust the three modifiers on
+an external keyboard. When controlling Windows or Linux, choose **Familiar
+shortcuts** to send Command+C as Ctrl+C, or **Physical positions** to match the
+positions of the keys on a PC keyboard. When controlling a Mac, you can map
+Control to Command. CrossDesk uses the original keys by default and remembers
+changes per remote operating system.
 
 The mouse or trackpad targets the point under the iPad pointer in either touch
 mode. It supports left, right and middle button drags and scrolling on both axes. Losing focus releases held inputs.
@@ -617,10 +636,14 @@ center of the tap in absolute mode. In absolute mode, a one-finger tap clicks at
 In either mouse mode, tap to left-click, tap twice to double-click, and slide one finger to move the pointer. To drag a file, hold one finger on it, move it, then lift to drop. Tap with two fingers or use the virtual right button to right-click. The virtual
 left button always clicks at the arrow tip. The right button right-clicks there. Enable **Pin the virtual mouse pointer** in Mouse control to place the buttons toward the lower right with space beneath them. The desktop opens centered, and the arrow points at the desktop just above the panel near its left edge.
 Drag the desktop with one finger to bring the target under the arrow.
-Settings and the floating menu share the virtual mouse visibility preference.
+To keep the buttons near the moving pointer, tap **Follow pointer** next to **Pin pointer**.
+Drag the top strip to move the buttons and pointer together. The pointer stays above the
+panel near its left edge. Keep dragging at the screen edge or keyboard to pan the desktop,
+even at 1×. The modes are mutually exclusive. Turn both off to restore the manually positioned panel.
+Outside game mode, Settings and the floating menu share the virtual mouse visibility preference.
 The app remembers your choice across connections and restarts. Showing the bar
 again in the same session restores its position. The bar overlays
-the video without resizing it and avoids the computer keyboard. Hold either mouse
+the video without resizing it and avoids the computer keyboard. Hold the left or right mouse
 button and drag the same finger, including beyond the key bounds, to drag at the
 remote cursor; lifting the finger releases that button. Moving another finger on
 the video while holding a button also works. The flat split design has unlabelled
@@ -628,6 +651,8 @@ left/right paddles and an 18 × 30 pt wheel face, separated by clear gutters;
 all three touch targets remain 44 × 44 pt. There are no shadows, bevels or press
 displacement: pressing changes only the face color. Uniform horizontal wheel
 treads cycle vertically with the finger and stop when it lifts.
+Tap the wheel to middle-click. To drag with the middle button, hold the wheel still
+for about 350 ms, then slide your finger. Lift to release.
 Swipe the wheel up/down, including beyond its bounds, to scroll at any zoom
 level. Check both pointer modes, button cancellation, display changes, rotation,
 and backgrounding on a device; each must leave remote buttons released.
@@ -649,7 +674,7 @@ a data-channel problem:
 2. **Audio:** play continuous sound on the remote computer, then toggle the
    speaker button. Audio is Opus-decoded by MiniRTC and played as 48 kHz mono
    16-bit PCM through `AVAudioEngine`.
-3. **Clipboard.** Open **Clipboard** in the floating menu. Type text or tap **Paste from this device**, then **Send text**. Focus the destination on the remote computer and tap **Paste to remote**. To use received text locally, tap **Copy to this device**. Each transfer supports up to 128 KiB of UTF-8 text.
+3. **Clipboard.** Open **Clipboard** in the floating menu and enable **Auto-sync clipboard text both ways** for this session. Copy text in another app, return to CrossDesk, allow pasting if prompted and paste on the remote computer. Copy there while CrossDesk is active to paste in a local app. Sync starts with the next copy and turns off in **View only** or on disconnect. For manual transfer, type text or tap **Paste from this device**, then **Send text**. Focus the destination and tap **Paste to remote**. Tap **Copy to this device** to use received text locally. Each transfer supports up to 128 KiB of UTF-8 text.
 4. **Displays:** open the display menu, switch every listed monitor, and check
    that the selected monitor appears and the displayed resolution updates
    after a new key frame.

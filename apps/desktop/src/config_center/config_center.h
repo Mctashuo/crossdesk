@@ -52,7 +52,8 @@ class ConfigCenter {
   enum class LANGUAGE {
     CHINESE = 0, ENGLISH = 1, RUSSIAN = 2, TRADITIONAL_CHINESE = 3,
     JAPANESE = 4, KOREAN = 5, GERMAN = 6, FRENCH = 7, SPANISH = 8,
-    BRAZILIAN_PORTUGUESE = 9, TURKISH = 10, HEBREW = 11, SYSTEM = 12
+    BRAZILIAN_PORTUGUESE = 9, TURKISH = 10, HEBREW = 11, VIETNAMESE = 12,
+    SYSTEM = 13
   };
   // config.ini and numeric console commands reserve 10 for "follow system".
   static constexpr int kSystemLanguageSetting = 10;
@@ -71,6 +72,14 @@ class ConfigCenter {
     FORCE_TCP = MiniRtcTurnForceTcp,
     FORCE_UDP_TCP = MiniRtcTurnForceUdpTcp
   };
+  // Both the script interface and the interactive console use these names.
+  static constexpr std::array kTurnModeNames{"off", "auto", "udp", "tcp", "relay"};
+  static std::optional<TURN_MODE> ParseTurnMode(const std::string& name) {
+    for (std::size_t i = 0; i < kTurnModeNames.size(); ++i) {
+      if (name == kTurnModeNames[i]) return static_cast<TURN_MODE>(i);
+    }
+    return std::nullopt;
+  }
 
  public:
   enum class LoadMode { RepairFile, ReadOnly };
@@ -97,13 +106,15 @@ class ConfigCenter {
   int SetVideoEncodeFormat(VIDEO_ENCODE_FORMAT video_encode_format);
   int SetTurnMode(TURN_MODE turn_mode);
   int SetForceRelay(bool force_relay);
+  int SetRoughtimeEnabled(bool enabled);
+  bool IsRoughtimeEnabled() const { return roughtime_enabled_.load(); }
   int SetServerHost(const std::string& signal_server_host);
   int SetServerPort(int signal_server_port);
   static std::optional<std::string> NormalizeSignalingProxy(const std::string& proxy);
   static std::optional<std::string> NormalizeNetworkProxy(const std::string& proxy);
   ProxySettings GetProxySettings() const;
 #ifdef _WIN32
-  bool RestoreProxyFromHostConfig(const std::string& snapshot);
+  bool RestoreNetworkFromHostConfig(const std::string& snapshot);
 #endif
   HttpProxyRoute GetUpdateProxy() const;
   int SetProxySettings(ProxySettings draft, const std::optional<std::string>& new_password = {});
@@ -152,6 +163,8 @@ class ConfigCenter {
   int SetClipboardSyncEnabled(bool enabled);
   int SetDeviceClipboardSyncEnabled(const std::string& device, bool enabled);
   int SetWheelInverted(const std::string& device, bool inverted);
+  std::optional<std::string> KeyboardMapping(const std::string& scope) const;
+  int SetKeyboardMapping(const std::string& scope, std::optional<std::string> profile);
   int SetSwapMacosCtrlCmd(bool enabled);
 #ifdef _WIN32
   int SetGlobalKeyboardHook(bool enabled);
@@ -162,6 +175,7 @@ class ConfigCenter {
   int SetPortableServicePromptSuppressed(bool suppressed);
   int SetLastPresentedRelease(const std::string& version);
   int SetSkippedUpdateRelease(const std::string& release);
+  int SetUpdatePreferences(bool download, bool install);
   int SetFileTransferSavePath(const std::string& path);
 
   // read config
@@ -226,6 +240,8 @@ class ConfigCenter {
   bool IsPortableServicePromptSuppressed() const;
   std::string GetLastPresentedRelease() const;
   std::string GetSkippedUpdateRelease() const;
+  bool AutoDownloadUpdates() const { return auto_download_updates_; }
+  bool AutoInstallUpdates() const { return auto_install_updates_; }
   std::string GetFileTransferSavePath() const;
 
   int Load(LoadMode mode = LoadMode::RepairFile);
@@ -293,6 +309,7 @@ class ConfigCenter {
 #endif
   std::atomic<bool> lock_on_disconnect_{false};
   std::atomic<KeepAwakeMode> keep_awake_{KeepAwakeMode::off};
+  std::atomic<bool> roughtime_enabled_{false};
   std::atomic<bool> trusted_devices_only_{false};
   std::atomic<bool> save_remote_previews_{true};
   std::atomic<bool> pause_video_when_minimized_{true};
@@ -308,6 +325,11 @@ class ConfigCenter {
   bool portable_service_prompt_suppressed_ = false;
   std::string last_presented_release_;
   std::string skipped_update_release_;
+  // Fork builds: an upstream release would replace the fork, so nothing is
+  // downloaded until the user asks for it.
+  static constexpr bool kDefaultAutoDownloadUpdates = false;
+  bool auto_download_updates_ = kDefaultAutoDownloadUpdates;
+  bool auto_install_updates_ = false;
   std::string file_transfer_save_path_ = "";
 };
 }  // namespace crossdesk

@@ -95,7 +95,8 @@ GuiRuntime::~GuiRuntime() {
   RestoreHostDisplayResolutions(true);
 }
 
-void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool precise_scroll) {
+void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool precise_scroll,
+                                 const std::string& relay_target, KeyboardSource keyboard_source) {
   const bool mouse = action.type == ControlType::mouse;
   if (mouse && keyboard_.DeferPointerForPaste(action, wheel_delta, precise_scroll)) return;
   const bool text = action.type == ControlType::text_input;
@@ -106,6 +107,7 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
   const std::string& target_id = controlled_remote_id_;
   if (target_id.empty()) return;
   const bool group = gallery_group_control_id_ == target_id;
+  if (!relay_target.empty() && (!text || group || relay_target != target_id)) return;
   const bool releasing =
       (mouse && IsMouseButtonUp(action.m.flag)) ||
       (action.type == ControlType::keyboard && action.k.flag == KeyFlag::key_up) ||
@@ -125,13 +127,22 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
   const bool wheel = mouse && (action.m.flag == MouseFlag::wheel_vertical ||
                                action.m.flag == MouseFlag::wheel_horizontal);
   if (mouse && !wheel) action.pointer_sequence = ++pointer_sequence_;
-  auto message = wheel ? std::string{} : action.to_json();
+  const bool map_keys = keyboard && keyboard_source == KeyboardSource::Physical;
+  auto message = (wheel || map_keys) ? std::string{} : action.to_json();
   const bool swap_macos_ctrl_cmd =
-      MacosModifierSwap::kSupported && keyboard && config_center_ &&
+      MacosModifierSwap::kSupported && map_keys && config_center_ &&
       config_center_->IsSwapMacosCtrlCmd();
   for (const auto& [id, props] : remote_sessions_) {
     if ((!group && id != target_id) || !available(props) || props->view_only_) continue;
-    if (text && props->keyboard_layout_mode_ == KeyboardLayoutMode::Physical) continue;
+    if (!relay_target.empty()) {
+      // A commit already resolved by the first controller can arrive after
+      // requesting physical keys. Only the original Windows host may receive it.
+      std::lock_guard version_lock(props->remote_version_mutex_);
+      if (!props->control_mouse_ || props->remote_platform_ != HostPlatform::Windows ||
+          !props->supports_text_input_) continue;
+    } else if (text && props->keyboard_layout_mode_ == KeyboardLayoutMode::Physical) {
+      continue;
+    }
     if (mouse && action.m.relative && !props->relative_mouse_supported_) continue;
     if (mouse && IsSideButton(action.m.flag) && !props->side_buttons_supported_) continue;
     if (wheel && action.m.precise_scroll && props->precise_scroll_supported_) {
@@ -180,20 +191,43 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
 #endif
       message = scaled.to_json();
     }
-    std::string remapped_message;
-    if (MacosModifierSwap::kSupported && keyboard) {
-      RemoteAction remapped = action;
-      bool changed;
+    if (map_keys) {
+      // Map separately for every member of a group. Do not hold the metadata
+      // mutex across transport calls, which may enter peer callbacks.
+      std::vector<KeyboardMapper::Edge> edges;
+      RemoteAction mapped{};
+      mapped.type = action.type;
       {
         std::lock_guard version_lock(props->remote_version_mutex_);
-        changed = props->modifier_swap_.Apply(remapped,
-            swap_macos_ctrl_cmd &&
-                MacosModifierSwap::AppliesTo(props->remote_platform_));
+        const bool swap = swap_macos_ctrl_cmd && MacosModifierSwap::AppliesTo(props->remote_platform_);
+        if (action.type == ControlType::keyboard_state) {
+          mapped.ks = action.ks;
+          props->key_mapper_.Reconcile(mapped.ks, props->key_profile_, swap);
+        } else {
+          const auto& k = action.k;
+          edges = props->key_mapper_.Apply({k.key_value, k.scan_code, k.extended},
+              k.flag == KeyFlag::key_down, props->key_profile_, swap);
+        }
       }
-      if (changed) remapped_message = remapped.to_json();
+      auto& legacy = props->legacy_display_input_;
+      const bool use_legacy = legacy.Target() >= 0 && !props->display_input_supported_;
+      if (use_legacy && !focus_on_stream_window_ && !releasing)
+        legacy.Select(props->peer_, props->selected_display_);
+      const auto send = [&mapped, &legacy, use_legacy, &session = *props] {
+        const auto bytes = mapped.to_json();
+        const int result = use_legacy ? legacy.Send(session.peer_, bytes, false, false)
+            : MiniRtcSendReliableDataFrame(session.peer_, bytes.data(), bytes.size(),
+                                           session.keyboard_label_.c_str());
+        if (result != 0) LOG_WARN("Send remote keyboard input failed, ret={}", result);
+      };
+      if (action.type == ControlType::keyboard_state) send();
+      for (const auto& [key, down] : edges) {
+        mapped.k = {key.key_value, key.scan_code, key.extended, down ? key_down : key_up};
+        send();
+      }
+      continue;
     }
-    const std::string& payload =
-        remapped_message.empty() ? message : remapped_message;
+    const auto& payload = message;
     if (mouse) {
       std::lock_guard cursor_lock(props->remote_cursor_state_mutex_);
       props->cursor_presentation_.NoteInput(SDL_GetTicks());
@@ -279,7 +313,10 @@ bool StartSharedHostService(bool offer_repair, std::string& error) {
 }  // namespace
 
 bool GuiRuntime::SetGuiAutostart(bool enabled, std::string& error) {
+  // Saving unrelated preferences does not require reprovisioning an active
+  // host. Enabling IP access separately already prepares the machine profile.
   if (enabled && SupportsServiceAutostart() && config_center_->IsIpDirectEnabled() &&
+      (!shared_identity_ || !ServiceAutostartMatches(true)) &&
       !PrepareUnattendedLan()) {
     error = lan_error_;
     return false;
@@ -440,6 +477,15 @@ void GuiRuntime::HideDeviceIdentity() {
 #endif
 }
 
+bool GuiRuntime::UpdateNetworkTime() {
+  // A local host pipe must remain available even without internet access.
+  // Never send independent UDP queries in IP-only mode or through a proxy policy.
+  const bool enabled = config_center_->IsRoughtimeEnabled() && IdConnectionsAllowed() &&
+                       config_center_->GetProxySettings().mode == ProxyMode::Off;
+  network_time_ = roughtime_.Poll(enabled);
+  return !enabled || network_time_ == NetworkTimeStatus::Ready;
+}
+
 int GuiRuntime::CreateConnectionPeer() {
   if (!managed_host_frontend_ && server_switching_) return 0;
   // A managed GUI uses the service registration for its cloud endpoint.
@@ -448,6 +494,7 @@ int GuiRuntime::CreateConnectionPeer() {
     signal_status_ = MiniRtcSignalFailed;
     return -1;
   }
+  if (!UpdateNetworkTime() && !managed_host_frontend_) return 0;
   // Tick retries after the old peer's leave notification and socket shutdown.
   if (connection_peer_cleanup_.valid()) return 0;
   const auto server = config_center_->ActiveServer();
@@ -609,6 +656,13 @@ int GuiRuntime::CreateConnectionPeer() {
 #endif
   }
   if (peer_) {
+#if CROSSDESK_HAS_DEVICE_CLI
+    // One-shot device management needs signaling only. Never initialize
+    // capture or accept a remote session from a CLI process.
+    if (device_cli_only_) {
+      return MiniRtcInitRegistration(peer_, [](const MiniRtcSessionSignal*, void*) { return -1; });
+    }
+#endif
     LOG_INFO("Create peer instance successful");
     LOG_DEBUG("Local client id: [{}]", client_id_);
 #ifdef _WIN32
@@ -724,10 +778,16 @@ void GuiRuntime::HandleRecentConnections() {
               nullptr, 0, 0, record_id, host_name,
               props->remember_password_ ? props->remote_password_ : "",
               platform, direct ? &target : nullptr, props->history_generation_,
-              props->history_password_revision_, props->used_temporary_password_) == 0)
+              props->history_password_revision_, props->used_temporary_password_,
+              &props->password_save_failed_) == 0)
         reload_recent_connections_ = true;
       else
         LOG_ERROR("Failed to save recent connection");
+      if (props->password_save_failed_ && !props->stream_window_open_ &&
+          !props->password_save_warning_shown_) {
+        password_save_warning_ = true;
+        props->password_save_warning_shown_ = true;
+      }
     }
   }
   if (session_cleanup_tasks_.empty() && reload_recent_connections_ && thumbnail_) {

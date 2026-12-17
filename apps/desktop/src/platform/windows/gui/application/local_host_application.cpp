@@ -172,6 +172,7 @@ void GuiRuntime::PublishLocalHostStatus() {
       {"legacy_id", settings_.UnassignedIdentity().substr(0, 9)},
       {"server_switching", server_switching_.load()},
       {"tls_error", signal_status_ == MiniRtcSignalTlsCertError},
+      {"network_time", static_cast<int>(network_time_)},
       {"identity", server_switching_ ? std::string{} : settings_.ActiveIdentity()}, {"self_hosted", config_center_->IsSelfHosted()},
       {"controllers", std::move(controllers)},
       {"capture", screen_capturer_is_started_ && host_capture_tick_ != 0 &&
@@ -179,6 +180,10 @@ void GuiRuntime::PublishLocalHostStatus() {
       {"privacy_virtual_frame", privacy_.DisplayOffFrameTime()},
       {"cursor_owned", devices_.OwnsNativeCursor()},
       {"password_pending", password_pending || settings_.HasPendingPasswordChange()}, {"identity_rejected", CanRegisterDevice()}};
+  // Read the lock before checking the routes. Once locked, new ID and LAN
+  // sessions cannot enter the service while the GUI exits for installation.
+  status["update_maintenance"] = UpdateMaintenanceActive();
+  status["update_idle"] = !HasActiveSession() && !password_pending && !server_switching_;
   // Settings/trust mutations invalidate this profile; reattachment sends a
   // full snapshot. Frequent heartbeats carry only changed large fields.
   // Do not advertise IP-only until MiniRTC has finished destroying its peers.
@@ -345,7 +350,7 @@ void GuiApplication::TickLocalHost() {
         continue;
       }
       if (op == "attached" || op == "detached" || (unattended_host_ && op == "hello")) {
-        if (op == "detached" && server_switching_ &&
+        if (op == "detached" && server_switching_ && device_operation_ != device_cli::Operation::Server &&
             (managed_host_frontend_ || server_switch_.request))
           FinishServerSwitch(SwitchState::Failed);
         local_host_status_.Reset();
@@ -553,7 +558,8 @@ void GuiApplication::TickLocalHost() {
             SwitchServer(*target, static_cast<SwitchAction>(action), message.value("expected", ""), request);
           }
         } else if (op == "cancel_switch") {
-          if (server_switching_ && server_switch_.request == message.at("request").get<uint64_t>())
+          if (server_switching_ && device_operation_ != device_cli::Operation::Server &&
+              server_switch_.request == message.at("request").get<uint64_t>())
             CancelServerSwitch();
         } else if (op == "config") {
           const auto previous = config_center_->ExportSharedHostConfig();

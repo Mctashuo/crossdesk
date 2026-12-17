@@ -200,6 +200,13 @@ final class MobileUi {
                 case "refresh":c.drawArc(4,4,20,20,35,310,false,paint);path(c,20,3,20,9,14,9);break;
                 case "close":path(c,6,6,18,18);path(c,18,6,6,18);break;
                 case "arrow":path(c,4,12,20,12);path(c,14,6,20,12,14,18);break;
+                case "command":
+                    for (int i=0;i<4;i++) {
+                        c.drawArc(3,3,9,9,90,270,false,paint);
+                        c.drawLine(9,6,9,18,paint);
+                        c.rotate(90,12,12);
+                    }
+                    break;
                 case "keyboard_hide":
                     c.drawRoundRect(2,2,22,16,2,2,paint);for(int y=6;y<=9;y+=3)for(int x=6;x<=18;x+=4)c.drawPoint(x,y,paint);c.drawLine(7,13,17,13,paint);path(c,7,20,12,23,17,20);break;
                 case "gamepad":
@@ -232,6 +239,11 @@ final class MobileUi {
                 case "invert_wheel":
                     c.drawRoundRect(1,3,13,21,6,6,paint);path(c,7,6,7,10);
                     path(c,19,4,19,20);path(c,16,7,19,4,22,7);path(c,16,17,19,20,22,17);
+                    break;
+                case "cursor_follow":
+                    path(c, 1,2, 12,9, 6.5f,10, 10,17, 7,18.5f, 4,12, 1,16, 1,2);
+                    c.drawRoundRect(14,9,23,22,4.5f,4.5f,paint);
+                    path(c,18.5f,11.5f,18.5f,14);
                     break;
                 case "cursor_lock":
                     path(c, 1,2, 13,10, 7,11, 10,17, 7,18.5f, 4,12, 1,16, 1,2);

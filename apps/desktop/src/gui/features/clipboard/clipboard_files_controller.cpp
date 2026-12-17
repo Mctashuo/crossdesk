@@ -37,7 +37,8 @@ bool ClipboardController::FileSessionActive(const std::string& remote,
 
 bool ClipboardController::CanReceiveFileOffer(const gui_detail::RemoteSession& viewer,
                                                [[maybe_unused]] bool image) const {
-  if (!viewer.clipboard_sync_enabled_ || viewer.view_only_ || viewer.closing_ ||
+  if (!viewer.IsFileClipboardTarget() || !viewer.clipboard_sync_enabled_ ||
+      viewer.view_only_ || viewer.closing_ ||
       viewer.connection_status_ != MiniRtcConnectionConnected) return false;
   if (viewer.clipboard_focused_) return true;
 #ifndef _WIN32
@@ -45,8 +46,7 @@ bool ClipboardController::CanReceiveFileOffer(const gui_detail::RemoteSession& v
 #endif
   // Users can switch to a local app while a screenshot is still encoding.
   // An intervening local copy or a different captured session always wins.
-  return viewer.stream_window_open_ && viewer.last_focused_stream_ &&
-         released_file_session_.lock().get() == &viewer &&
+  return released_file_session_.lock().get() == &viewer &&
          std::chrono::steady_clock::now() <= file_release_deadline_ &&
          file_revision_on_release_ == clipboard_revision_.load() && file_sequence_on_release_ &&
          file_sequence_on_release_ == LocalChangeCount();
@@ -131,6 +131,8 @@ void ClipboardController::SetFileSupport(const std::string& remote, PeerEventHan
           }, ClipboardFileTransfer::Progress{},
           [this, weak, token = uint32_t{}, id = uint64_t{}]
               (const ClipboardFileTransfer::ReceiveProgress& progress) mutable {
+            // Clipboard images share the file channel but never replace a file notification.
+            if (progress.image) return;
             if (token != progress.token) {
               token = progress.token; id = ++next_file_progress_id_;
             }
@@ -205,7 +207,7 @@ void ClipboardController::SendLocalFiles(bool changed, uint64_t copy_sequence) {
     }
     if (!local_files_ || (last_files_.empty() && !last_image_)) continue;
     if (viewer) {
-      if (!viewer->stream_window_open_ || !viewer->last_focused_stream_ || !viewer->control_mouse_) {
+      if (!viewer->IsFileClipboardTarget() || !viewer->control_mouse_ || viewer->view_only_) {
         if (deferred_file_session_.lock() == viewer) deferred_file_session_.reset();
         continue;
       }
@@ -254,7 +256,7 @@ void ClipboardController::ApplyPendingFiles() {
   std::lock_guard commit_lock(pending_mutex_);
   if (session->controlling) {
     const auto viewer = session->viewer.lock();
-    if (!viewer || !viewer->stream_window_open_ || !viewer->last_focused_stream_ ||
+    if (!viewer || !viewer->IsFileClipboardTarget() ||
         !viewer->control_mouse_ || !viewer->clipboard_sync_enabled_ || viewer->view_only_) {
       reject(); return;
     }
@@ -277,10 +279,8 @@ void ClipboardController::ApplyPendingFiles() {
   Clipboard::FileOfferError error = Clipboard::FileOfferError::PublishFailed;
   if (!Clipboard::SetFileOffer(pending->offer, &error)) {
     LOG_WARN("Failed to publish clipboard file offer");
-    // Reject metadata without starting a download, but explain why this
-    // receiver cannot paste instead of leaving its user with a silent failure.
     pending->offer->Cancel();
-    {
+    if (!pending->offer->IsImage()) {
       std::lock_guard lock(file_progress_mutex_);
       const auto now = std::chrono::steady_clock::now();
       Notification notice;
@@ -308,7 +308,7 @@ void ClipboardController::ApplyPendingFiles() {
 void ClipboardController::ClearFileOffer() {
 #ifndef __OHOS__
   if (!file_offer_) return;
-  if (file_offer_->offer->failed()) {
+  if (!file_offer_->offer->IsImage() && file_offer_->offer->failed()) {
     std::lock_guard lock(file_progress_mutex_);
     if (file_progress_ && file_progress_->transfer.token == file_offer_->token &&
         file_progress_session_.lock() == file_offer_->session.lock()) {
@@ -367,7 +367,6 @@ void ClipboardController::StopFiles() {
   {
     std::lock_guard lock(file_progress_mutex_);
     file_progress_.reset();
-    text_notice_.reset();
     file_progress_session_.reset();
   }
 }

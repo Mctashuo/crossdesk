@@ -24,6 +24,9 @@ public:
 
   int Save();
   int Load();
+#if CROSSDESK_HAS_DEVICE_CLI
+  bool LoadDeviceStatus();
+#endif
   std::string ActiveIdentity() const;
   bool ApplyHostIdentity(const std::string& identity, bool self_hosted);
 
@@ -69,6 +72,8 @@ public:
   bool ClearPendingPasswordChange();
 
 private:
+  void LoadPreferences();
+
   using Aliases = std::unordered_map<std::string, std::string>;
   static int WriteAliases(const std::filesystem::path& path, const Aliases& aliases);
   static int ReadAliases(const std::filesystem::path& path, Aliases& aliases);
@@ -80,7 +85,7 @@ private:
   using CacheV3 = credential_cache::CacheV3;
 
   int SaveLocked(bool publish = true);
-  void LoadIdentitiesLocked();
+  void LoadIdentitiesLocked(bool read_only = false);
   bool BindLocked(const std::string& key, const std::string& identity, bool reuse);
   std::string IdentityLocked(const std::string& key) const;
   ServerIdentities identities_;

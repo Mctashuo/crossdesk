@@ -251,7 +251,7 @@ bool WriteFileAtomically(const std::filesystem::path &target,
 
 SettingsManager::SettingsManager(GuiRuntime &owner) : owner_(owner) {}
 
-void SettingsManager::LoadIdentitiesLocked() {
+void SettingsManager::LoadIdentitiesLocked(bool read_only) {
   const auto path = PathFromUtf8(owner_.cache_path_) / ServerIdentities::kFile;
   if (std::filesystem::symlink_status(path).type() == std::filesystem::file_type::not_found) {
     if (ServerIdentities::Migrated(cache_v2_.self_hosted_id))
@@ -260,6 +260,7 @@ void SettingsManager::LoadIdentitiesLocked() {
     identities_.unassigned = cache_v2_.self_hosted_id;
     if (!identities_.unassigned.empty() && !ServerIdentities::Valid(identities_.unassigned))
       throw std::runtime_error("Invalid legacy identity");
+    if (read_only) return;
     private_file::EnsureDirectory(path.parent_path(), true);
     private_file::Write(path, identities_.Encode().dump());
   } else {
@@ -458,7 +459,34 @@ std::string SettingsManager::ActiveIdentity() const {
   return ServerIdentity(owner_.config_center_->ActiveServer().Key());
 }
 
+#if CROSSDESK_HAS_DEVICE_CLI
+// A status query must not create a first-run identity or migrate existing files.
+bool SettingsManager::LoadDeviceStatus() {
+  std::lock_guard lock(cache_mutex_);
+  const auto cache = PathFromUtf8(owner_.cache_path_);
+  if (std::filesystem::exists(cache / "secure_cache_v3.enc")) {
+    if (!ReadV3Locked()) return false;
+  } else if (std::filesystem::exists(cache / "secure_cache_v2.enc")) {
+    if (!ReadV2Locked()) return false;
+  } else if (std::filesystem::exists(cache / "secure_cache.enc")) {
+#ifdef _WIN32
+    std::ifstream file(cache / "secure_cache.enc", std::ios::binary);
+    if (!file.read(reinterpret_cast<char*>(&cache_v1_), sizeof(cache_v1_))) return false;
+#else
+    if (!ReadCredentialCache(cache / "secure_cache.enc", &cache_v1_, sizeof(cache_v1_)))
+      return false;
+#endif
+    CopyString(cache_v2_.client_id_with_password, cache_v1_.client_id_with_password);
+  }
+  LoadIdentitiesLocked(true);
+  return true;
+}
+#endif
+
 int SettingsManager::Load() {
+  // First launch returns as soon as the credential cache has been created.
+  LoadPreferences();
+
   std::unique_lock<std::mutex> lock(cache_mutex_);
 
 #if defined(__linux__) && !defined(__OHOS__)
@@ -539,14 +567,20 @@ int SettingsManager::Load() {
 
   lock.unlock();
 
-  if (owner_.config_center_->IsSelfHosted()) LoadCachedSelfHostedIdentity();
+  if (owner_.enable_self_hosted_) LoadCachedSelfHostedIdentity();
   else ActivateCachedPublicIdentity();
 
   legacy_history_ =
       std::make_shared<Thumbnail>(owner_.cache_path_ + "/thumbnails/",
                                   owner_.aes128_key_, owner_.aes128_iv_);
 
-  owner_.language_button_value_ = static_cast<int>(owner_.config_center_->GetLanguage());
+  LOG_INFO("Load settings from cache file");
+  return 0;
+}
+
+void SettingsManager::LoadPreferences() {
+  owner_.language_button_value_ =
+      static_cast<int>(owner_.config_center_->GetLanguage());
   owner_.video_encode_format_button_value_ =
       owner_.config_center_->GetVideoEncodeFormatIndex();
   owner_.enable_self_hosted_ = owner_.config_center_->IsSelfHosted();
@@ -569,9 +603,7 @@ int SettingsManager::Load() {
       owner_.video_encode_format_button_value_;
   owner_.enable_self_hosted_last_ = owner_.enable_self_hosted_;
   owner_.enable_autostart_last_ = owner_.enable_autostart_;
-
-  LOG_INFO("Load settings from cache file");
-  return 0;
+  owner_.enable_daemon_last_ = owner_.enable_daemon_;
 }
 
 bool SettingsManager::LoadCachedSelfHostedIdentity() {

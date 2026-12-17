@@ -23,12 +23,16 @@
 #include "runtime/cursor_state_provider.h"
 #include "runtime/cursor_image.h"
 #include "runtime/gui_runtime.h"
+#if CROSSDESK_HAS_DEVICE_CLI
+#include "cli/device_cli.h"
+#endif
 
 namespace crossdesk {
 
 class UpdateChecker;
 class UnattendedPower;
 namespace updater { class Controller; }
+namespace feedback { enum class ExportError; }
 
 // Slint application shell. GuiRuntime remains the owner of transport, media,
 // device, clipboard, transfer and settings behavior.
@@ -74,9 +78,23 @@ private:
   void CancelFileDrag(StreamView& view, bool escape_pressed = false);
   void CancelRemoteDrag();
 #endif
+  void BindKeyboardMapping(StreamView& view);
   void BindStreamCallbacks(StreamView& view);
   void Tick();
   void UpdateTickInterval();
+#if CROSSDESK_HAS_DEVICE_CLI
+  friend device_cli::Result device_cli::RunStandalone(const device_cli::Command&, bool);
+  std::unique_ptr<device_cli::Listener> device_listener_;
+  std::optional<device_cli::Operation> device_operation_;
+  std::optional<device_cli::Result> device_result_;
+  std::chrono::steady_clock::time_point device_deadline_{};
+  bool SharedDevice() const;
+  void TickDeviceCli();
+  void StartDeviceCommand(const device_cli::Command& command);
+  void FinishDeviceCommand(device_cli::Code code);
+  void FinishDeviceServerSwitch();
+  device_cli::Result RunDeviceCommand(const device_cli::Command& command, bool machine);
+#endif
 #ifdef _WIN32
   bool stop_service_on_tray_exit_ = false;
   void TickLocalHost();
@@ -100,8 +118,14 @@ private:
   bool service_host_in_other_session_ = false;
 #endif
   void PollUpdateCheck();
+  bool SessionWorkPending();
+#if CROSSDESK_HAS_UPDATER
+  bool IdleForUpdate();
+#endif
   std::string DiagnosticReport(bool failure) const;
-  void ExportDiagnosticLogs();
+  void ExportDiagnosticLogs(bool gallery_window);
+  void SaveDiagnosticLogs(std::string path);
+  void FinishDiagnosticExport(feedback::ExportError error);
   void PollDiagnosticExport();
   void ShareLocalCursorState();
   bool RequestPasswordChange(const std::string &password);
@@ -119,6 +143,7 @@ private:
   void RestoreWindowGeometry(bool before_show = false,
                              bool gallery_window = false);
   void SyncGallery();
+  bool SyncGalleryInputFocus();
   void GalleryAction(const std::string& action, const std::string& value,
                      bool gallery_window = true);
   bool AddGalleryDevice(const std::string& id, const std::string& password,
@@ -134,6 +159,7 @@ private:
   void ReleasePressedMouseButtons(bool relative = false, int only_button = 0);
   void EndGameMouse(StreamView& view);
   bool FlushGameMouseMotion(StreamView& view);
+  void ReleaseInput(bool preserve_local_ui = false);
   void ReleaseControl(bool preserve_local_ui = false);
   void SyncAudioPlayback();
   void SaveGalleryWindowState();
@@ -142,6 +168,7 @@ private:
   void SyncPlatformDialogs();
   void SyncStreamWindows();
   void InitializeStreamWindow(StreamView& view);
+  void SetStreamFullscreen(StreamView& view, bool fullscreen);
   void SyncStreamWindow(StreamView& view);
   void SyncStreamDisplayTabs(StreamView& view, bool connected);
   void SyncDisplayWindows(StreamView& view);
@@ -166,6 +193,8 @@ private:
   bool RequestWindowFullscreen(StreamView& view);
   bool WindowFullscreenKeyDown();
   void SetStreamKeyboardFocus(StreamView& view, bool focused, int slot = -1);
+  void CaptureClipboard(const std::shared_ptr<RemoteSession>& viewer,
+                        RemoteSession::ClipboardTarget target);
   void RestoreClipboardFocus(RemoteSession& session);
   bool UpdateStreamKeyboardCapture(StreamView& view);
   bool AcceptStreamInput(StreamView& view, int slot = -1);
@@ -219,12 +248,11 @@ private:
   void ResetServerDraft(bool gallery);
   void SelectDraftServer(bool gallery, int index);
   void SyncServerControls();
-  std::vector<SignalServer> server_drafts_[2], quick_servers_;
+  std::vector<SignalServer> server_drafts_[2];
   std::string draft_server_key_[2];
   bool server_draft_dirty_[2]{};
   void EditDraftServer(bool gallery, int index);
   void RefreshServerDraft(bool gallery, int index);
-  std::string server_menu_signature_;
   std::string ServerCommand(const std::string& command);
 #if _WIN32 && CROSSDESK_PORTABLE
   void CheckPortableWindowsService();
@@ -234,7 +262,8 @@ private:
   void ConnectFromUi(const std::string &remote_id, bool view_only);
   void SetSessionViewOnly(const std::shared_ptr<RemoteSession>& session, bool view_only);
   void DisconnectSession(const std::string &remote_id);
-  void RequestDisconnectLock(StreamView& view);
+  // True defers disconnect until SyncStreamWindow consumes the lock result.
+  bool TryRequestDisconnectLock(StreamView& view);
   uint32_t next_disconnect_lock_request_ = 0;
   void CloseDisconnectedSessions();
   void ResetPointerMotion();
@@ -251,7 +280,7 @@ private:
   void SendScrollInput(float delta_x, float delta_y, float x, float y, bool shift,
                        bool precise, bool relative = false);
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
-  KeyboardLayoutMode CurrentKeyboardLayoutMode();
+  KeyboardLayoutMode CurrentKeyboardLayoutMode(MappedTypingKeys& keys);
 #endif
   void SendKeyInput(const std::string &text, bool pressed, bool control,
                     bool alt, bool shift, bool meta);
@@ -260,8 +289,8 @@ private:
   void OpenFileDialog(const std::string& title,
                       std::function<void(std::string)> completion);
 #if _WIN32
-  void PollReceiveFolderDialog();
-  void CancelReceiveFolderDialog();
+  void PollWindowsPathDialog();
+  void CancelWindowsPathDialog();
 #endif
   bool OpenUrl(const std::string &url);
 

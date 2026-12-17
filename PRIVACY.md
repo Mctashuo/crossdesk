@@ -1,12 +1,12 @@
 # CrossDesk Privacy Policy
 
-Last updated: December 14, 2026
+Last updated: December 15, 2026
 
 [中文](#中文) | [English](#english)
 
 ## 中文
 
-更新日期：2026 年 12 月 14 日
+更新日期：2026 年 12 月 15 日
 
 CrossDesk 重视您的个人信息与隐私保护。本政策说明我们在提供远程桌面服务时如何处理相关信息，以及您可以如何管理授权、保存的内容和数据请求。请在使用前阅读并了解本政策。
 
@@ -23,6 +23,8 @@ CrossDesk 重视您的个人信息与隐私保护。本政策说明我们在提�
 **故障诊断。** 桌面、移动和命令行客户端为每个信令服务分别在本地保存随机诊断 ID，在登录时随请求发送。服务端用该 ID 关联登录、远控请求和断开日志，并为登录和远控请求分配事件编号。客户端保留最近一次信令或网络故障的服务地址、时间、错误码和可用的事件编号，供您主动复制反馈。诊断 ID 不作为访问凭据。
 
 **必要的网络信息。** 建立连接、网络地址转换穿透及中继转发需要处理 IP 地址、端口等网络信息。这些信息用于通信和网络诊断，不等同于读取设备的定位权限。连接服务、中继服务及网络请求可能产生相应日志。
+
+**可选网络授时。** 桌面端的「使用第三方网络时间」默认关闭。启用后，在允许 ID 连接且未使用代理时，客户端向第三方授时服务 `time.txryan.com`、`rough.time.nl` 和 `roughtime.gnpk.zip` 发送 Roughtime 请求。服务方可看到来源 IP 地址。请求不包含设备 ID、密码或会话内容。授时结果仅在内存中保存。
 
 **远程会话内容。** 您发起或接受远程连接后，软件根据使用的功能在参与会话的设备之间传输画面、音频、键盘和鼠标操作、剪贴板文本及文件。会话内容可能包含个人或工作信息，请仅连接您拥有或已获授权使用的设备，并按需管理共享内容。
 
@@ -66,9 +68,11 @@ Android 与鸿蒙移动端默认信令连接同样进行 TLS 证书校验。
 
 **撤回同意。** 您可以在“设置 → 隐私 → 隐私与授权”中查看隐私政策、授权状态或撤回授权。客户端将停止远程会话、信令连接和版本检查，关闭并清除本地画面预览。再次使用连接功能前需重新同意；重新同意不会自动开启画面预览保存。撤回不影响撤回前已经发生的信息处理，也不等同于删除服务端数据。
 
-**系统权限与会话功能。** iOS 客户端作为控制端接收远程电脑的画面与音频，不采集本机屏幕或摄像头。局域网访问权限用于连接本地网络中的设备，您可在系统设置中管理。发送文件通过系统文件选择器选择，不要求开放整个文件库。当前 iOS 界面不读取或发送本机剪贴板文本；远端发送的剪贴板文本可在会话中写入本机剪贴板。
+**系统权限与会话功能。** iOS 客户端作为控制端接收远程电脑的画面与音频，不采集本机屏幕或摄像头。局域网访问权限用于连接本地网络中的设备，您可在系统设置中管理。发送文件通过系统文件选择器选择，不要求开放整个文件库。
 
-Android 客户端同样作为控制端接收远程画面与音频，不采集本机屏幕或摄像头。发送及保存文件通过系统文件选择器完成，不要求开放整个文件库。剪贴板文本仅在您主动发送或复制远端文本时传输或写入本机，会话结束时清除应用内缓存的远端剪贴板文本。
+Android 客户端同样作为控制端接收远程画面与音频，不采集本机屏幕或摄像头。发送及保存文件通过系统文件选择器完成，不要求开放整个文件库。
+
+**iOS、iPadOS 和 Android 文本剪贴板。** 默认使用手动传输。您可以在会话中粘贴并发送本机文本，或将收到的远端文本复制到本机。您也可以为本次会话开启双向自动同步。开启后，CrossDesk 在前台将新复制的本机文本发送至远端，并用收到的新文本覆盖本机系统剪贴板。在其他应用复制的文本可能包含敏感信息，返回 CrossDesk 时也会发送。后台和画中画期间暂停自动读写本机剪贴板。您可随时关闭同步，切换至仅观看或断开连接也会关闭同步。会话结束时清除应用内缓存的远端文本，系统剪贴板中的内容由操作系统管理。
 
 Android 远程会话优先使用系统画中画在切换应用后继续显示画面。画中画不可用时，通过前台服务和连接通知保持您已建立的远程连接；后台暂停本地画面渲染和音频播放，不申请悬浮窗权限。通知权限用于提供返回及断开入口，CPU 唤醒锁用于会话后台期间维持连接，返回前台或会话结束时释放。您可以在应用或连接通知中断开，移除应用任务也会结束会话及保活服务。
 
@@ -96,7 +100,7 @@ Android 远程会话优先使用系统画中画在切换应用后继续显示画
 
 ## English
 
-Updated: December 14, 2026
+Updated: December 15, 2026
 
 CrossDesk respects your privacy. This policy explains how information is processed when we provide remote desktop services and how you can manage consent, locally saved content and data requests. Please read this policy before using the software.
 
@@ -113,6 +117,8 @@ If you deploy your own server or choose a server provided by another operator, t
 **Diagnostics.** Desktop, mobile, and command-line clients store a separate random diagnostic ID for each signaling service and send it during login. The server uses the ID to correlate login, remote connection and disconnect logs. Login and remote connection requests also receive event references. The client keeps details of its latest signaling or network failure, including the server, time, error code and available event reference, for you to copy when reporting a problem. Diagnostic IDs have no authentication privileges.
 
 **Necessary network information.** Connections, network address translation traversal and relay forwarding require IP addresses, ports and other network information. This supports communication and network diagnostics and does not involve reading the device's location permission. Connection services, relay services and network requests may generate related logs.
+
+**Optional network time.** The desktop setting **Use third-party network time** is off by default. When enabled with ID connections allowed and no proxy configured, the client sends Roughtime requests to `time.txryan.com`, `rough.time.nl`, and `roughtime.gnpk.zip`. These providers can see the source IP address. Requests contain no device IDs, passwords, or session content. The client keeps time results in memory only.
 
 **Remote-session content.** After you initiate or accept a remote connection, the software transfers content between participating devices according to the features used. This includes screens, audio, keyboard and mouse input, clipboard text and files. Such content may contain personal or work information. Connect only to devices you own or are authorized to access, and manage shared content accordingly.
 
@@ -156,9 +162,11 @@ HarmonyOS mobile uses the system Asset Store to encrypt device identities and sa
 
 **Withdrawal.** You can review the privacy policy and your authorization status or withdraw consent in Settings → Privacy → Privacy and Authorization. The client stops remote sessions, signaling and version checks, disables preview saving and clears local previews. Consent is required again before reconnecting. Agreeing again does not automatically enable preview saving. Withdrawal does not undo processing that already occurred or delete server data.
 
-**System permissions and session features.** The iOS client receives remote computer screens and audio as a controller; it does not capture the local screen or camera. Local network access supports connections to devices on your network and can be managed in system settings. File sending uses the system document picker without requiring access to the entire file library. The current iOS interface does not read or send local clipboard text. Text sent by the remote device may be written to the local clipboard during a session.
+**System permissions and session features.** The iOS client receives remote computer screens and audio as a controller; it does not capture the local screen or camera. Local network access supports connections to devices on your network and can be managed in system settings. File sending uses the system document picker without requiring access to the entire file library.
 
-The Android client also receives remote screens and audio as a controller and does not capture the local screen or camera. Sending and saving files uses the system document picker without requiring access to the entire file library. Clipboard text is transmitted or written locally only when you explicitly send text or copy remote text. The app clears cached remote clipboard text when the session ends.
+The Android client also receives remote screens and audio as a controller and does not capture the local screen or camera. Sending and saving files uses the system document picker without requiring access to the entire file library.
+
+**Clipboard text on iOS, iPadOS and Android.** Manual transfer is the default. You can paste and send local text or copy received text to your device. You can also enable automatic two-way sync for the current session. While CrossDesk is in the foreground, it sends newly copied text to the remote computer and replaces your system clipboard with newly received text. Text copied in another app may contain sensitive information and is sent when you return to CrossDesk. Automatic clipboard access pauses in the background and in picture-in-picture. You can turn sync off at any time. Switching to view-only mode or disconnecting also turns it off. When the session ends, CrossDesk clears the remote text cached in the app. The operating system manages the contents of the system clipboard.
 
 Android remote sessions prefer system picture-in-picture to continue displaying video when you switch apps. If picture-in-picture is unavailable, a foreground service and connection notification maintain the remote connection you have established. Local video rendering and audio playback pause in the background; no overlay permission is requested. Notification permission provides return and disconnect actions. A CPU wake lock helps maintain the connection while the session is backgrounded and is released on foreground return or session end. You can disconnect in the app or its connection notification; removing the app task also ends the session and its foreground service.
 

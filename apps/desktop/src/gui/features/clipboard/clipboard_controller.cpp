@@ -24,7 +24,8 @@ bool ConnectedViewer(const gui_detail::RemoteSession& session) {
 
 bool CanQueueViewerText(const gui_detail::RemoteSession& session) {
   return !session.closing_ && session.control_mouse_ && !session.view_only_ &&
-         (session.stream_window_open_ || session.clipboard_focused_);
+         (session.stream_window_open_ || session.clipboard_focused_ ||
+          session.clipboard_target_ == gui_detail::RemoteSession::ClipboardTarget::Gallery);
 }
 
 #if defined(__linux__) && !defined(__OHOS__)
@@ -76,6 +77,8 @@ void ClipboardController::SetEventType(uint32_t event_type) {
 uint32_t ClipboardController::event_type() const { return event_type_; }
 
 void ClipboardController::SetInputCaptured(const std::shared_ptr<gui_detail::RemoteSession>& viewer) {
+  if (auto deferred = deferred_file_session_.lock(); deferred && !deferred->IsFileClipboardTarget())
+    deferred_file_session_.reset();
   std::lock_guard lock(pending_mutex_);
   if (viewer) {
     if (captured_file_session_.lock() == viewer) return;
@@ -364,7 +367,7 @@ int ClipboardController::SendToController(const std::string& remote_id,
     return result == SendResult::Sent ? 0 : -1;
   }
   if (text.size() > web_clipboard::kMaxTextBytes) {
-    ReportTextError(remote_id, text.size(), web_clipboard::kMaxTextBytes);
+    ReportTextError(text.size(), web_clipboard::kMaxTextBytes);
     return 0;
   }
   if (!session->ready.load(std::memory_order_acquire)) return 0;
@@ -647,8 +650,7 @@ bool ClipboardController::HasLocalRecipient() {
       if (!session || !session->clipboard_sync_enabled_ || !ConnectedViewer(*session)) continue;
       // A file offer can still be pasted after focus or control moves away.
       if (local_files_ || file_offer_ || session->clipboard_focused_) return true;
-      if (session->stream_window_open_ && session->last_focused_stream_ &&
-          session->control_mouse_) return true;
+      if (session->IsFileClipboardTarget() && session->control_mouse_) return true;
     }
   }
   for (const auto& id : owner_.ConnectedControllers())
@@ -759,8 +761,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   if (!snapshot) return;
   auto files = std::move(*snapshot);
   ClipboardImage image;
-  // Preserve file and text priority. A rich document may supply a bitmap
-  // preview alongside its text. Do not materialize a pre-session image.
+  // Do not materialize a pre-session image.
   // X11 can report an ownership change just before SDL learns the formats.
   const bool check_image = !change || (!baseline && (change != sampled_change_ ||
       (kPollClipboardContents && !last_image_ && update == LocalUpdate::ExternalChange)));
@@ -769,14 +770,16 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
     std::lock_guard lock(file_sessions_mutex_);
     return !file_sessions_.empty();
   };
-  if (files.empty() && check_image && has_file_channel()) {
-    auto captured = Clipboard::GetImage(file_sequence);
+  if (check_image && has_file_channel()) {
+    auto captured = Clipboard::GetImage(file_sequence, files);
     if (!captured || (kPollClipboardContents && change != LocalChangeCount())) {
       read_interrupted_ = true;
       next_poll_ = now + std::chrono::milliseconds(16);
       return;
     }
     image = std::move(*captured);
+    // Keep the original files as a fallback until we have native pixels.
+    if (image) files.clear();
   } else if (files.empty() && !check_image && last_image_ && !baseline) {
     // Linux polls even when its native change counter has not advanced.
     if (local_files_) SendLocalFiles(false);
@@ -859,7 +862,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
       ++clipboard_revision_;
       for (const auto& id : owner_.ConnectedControllers())
         if (owner_.IsAuthorizedController(id)) ProtectUnsentText(id);
-      ReportTextError({}, bytes, ClipboardTextChannels::kMaxTextBytes);
+      ReportTextError(bytes, ClipboardTextChannels::kMaxTextBytes);
     }
     oversized_text_bytes_ = bytes;
     last_text_.clear();
@@ -868,7 +871,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   }
   oversized_text_bytes_ = 0;
   const bool repeated_copy = !baseline && new_copy &&
-      (change || text_notice_revision_ == clipboard_revision_.load());
+      (change || failed_text_revision_ == clipboard_revision_.load());
   if (text == last_text_ && !repeated_copy && !copied_while_paused) {
     SendPendingViewerText();
     return;
@@ -898,7 +901,7 @@ void ClipboardController::HandleLocalUpdate(LocalUpdate update) {
   for (const auto& id : owner_.ConnectedControllers()) {
     if (owner_.IsAuthorizedController(id) && SendToController(id, last_text_) != 0) {
       ProtectUnsentText(id);
-      ReportTextError(id, last_text_.size(), 0);
+      ReportTextError(last_text_.size(), 0);
     }
   }
 }
@@ -918,7 +921,7 @@ ClipboardController::TextDevices ClipboardController::TextViewerDevices(
 void ClipboardController::SendPendingViewerText() {
   if (pending_text_devices_.empty()) return;
   std::shared_lock lock(owner_.remote_sessions_mutex_);
-  for (const auto& [id, session] : owner_.remote_sessions_) {
+  for (const auto& [_, session] : owner_.remote_sessions_) {
     if (!session || !session->CanSyncClipboard() || !ConnectedViewer(*session) ||
         !session->control_mouse_ || session->view_only_) continue;
     const auto pending = pending_text_devices_.find(session->device_preference_key_);
@@ -947,7 +950,7 @@ void ClipboardController::SendPendingViewerText() {
       next_poll_ = std::min(next_poll_, retry);
     } else {
       pending->second.failed = true;
-      ReportTextError(id, last_text_.size(), 0);
+      ReportTextError(last_text_.size(), 0);
     }
   }
 }
@@ -958,8 +961,8 @@ ClipboardController::SendResult ClipboardController::SendNativeText(
   if (!events) return SendResult::Failed;
   const auto result = events->ClipboardText().Send(remote, text,
       [&](std::string_view packet) { return send(packet) == 0; }, request);
-  if (result == SendResult::PeerLimit) ReportTextError(remote, text.size(), kMaxClipboardBytes);
-  if (result == SendResult::TooLarge) ReportTextError({}, text.size(), ClipboardTextChannels::kMaxTextBytes);
+  if (result == SendResult::PeerLimit) ReportTextError(text.size(), kMaxClipboardBytes);
+  if (result == SendResult::TooLarge) ReportTextError(text.size(), ClipboardTextChannels::kMaxTextBytes);
   return result;
 }
 
@@ -1039,46 +1042,23 @@ void ClipboardController::ReportPasteFailure(const char* reason,
   }
 #endif
   LOG_WARN("Clipboard paste cancelled: reason={}", reason);
-  if (last_image_) {
-    std::lock_guard lock(file_progress_mutex_);
-    Notification notice;
-    notice.id = ++next_file_progress_id_;
-    notice.transfer.status = file_transfer::ReceiveStatus::Failed;
-    notice.transfer.name = "Screenshot.png";
-    notice.transfer.files = 1;
-    notice.started = notice.updated = std::chrono::steady_clock::now();
-    file_progress_ = std::move(notice);
-    return;
-  }
-  ReportTextError(owner_.controlled_remote_id_, last_text_.size(), 0);
+  if (!last_image_) ReportTextError(last_text_.size(), 0);
 }
 
-void ClipboardController::ReportTextError(const std::string& remote, size_t bytes, size_t limit) {
+void ClipboardController::ReportTextError(size_t bytes, size_t limit) {
   const auto revision = clipboard_revision_.load();
-  std::lock_guard lock(file_progress_mutex_);
-  if (text_notice_revision_ == revision) return;
-  text_notice_revision_ = revision;
+  if (failed_text_revision_ == revision) return;
+  failed_text_revision_ = revision;
   LOG_WARN("Clipboard text not sent: bytes={}, limit={}", bytes, limit);
-  Notification notice;
-  notice.id = ++next_file_progress_id_;
-  notice.started = notice.updated = std::chrono::steady_clock::now();
-  notice.transfer.status = file_transfer::ReceiveStatus::Failed;
-  notice.text_error = TextSyncError{remote, bytes, limit};
-  text_notice_ = std::move(notice);
 }
 
 std::optional<ClipboardController::Notification> ClipboardController::NotificationSnapshot() {
   std::lock_guard lock(file_progress_mutex_);
-  if (text_notice_) return text_notice_;
   return file_progress_;
 }
 
 void ClipboardController::DismissNotification(uint64_t id) {
   std::lock_guard lock(file_progress_mutex_);
-  if (text_notice_ && text_notice_->id == id) {
-    text_notice_.reset();
-    return;
-  }
   if (!file_progress_ || file_progress_->id != id) return;
   dismissed_file_progress_id_ = id;
   file_progress_.reset(); file_progress_session_.reset();

@@ -63,6 +63,8 @@ final class LocalizationKeys {
         IDS.put("删除这条公告？", R.string.text_d087671ca7df7f0f);
         IDS.put("刷新公告", R.string.text_33e7584cd5c252d7);
         IDS.put("剪贴板", R.string.text_8c10e2c1728ddf8e);
+        IDS.put("双向自动同步文本剪贴板", R.string.text_942ec7468150ec6c);
+        IDS.put("仅本次会话。返回前台时会发送新复制的文本。远端复制的文本会覆盖本机剪贴板。", R.string.text_90d6c18906df36df);
         IDS.put("剪贴板中没有文本", R.string.text_517405bc78cc0f2f);
         IDS.put("加载中…", R.string.text_4927a53bcc886afb);
         IDS.put("加载更多", R.string.text_af90a08fec8ee28d);
@@ -248,7 +250,10 @@ final class LocalizationKeys {
         IDS.put("虚拟鼠标", R.string.text_dffd0c12b8f27247);
         IDS.put("固定虚拟鼠标指针", R.string.text_f19f31f1b0abe41d);
         IDS.put("固定指针", R.string.text_0650ffea68a34cf3);
+        IDS.put("跟随指针", R.string.text_b6cd8dc78a0aa7dd);
+        IDS.put("虚拟鼠标按键跟随指针", R.string.text_98bb56f75aa477fa);
         IDS.put("翻转滚轮方向", R.string.text_2e567e3045bf92aa);
+        IDS.put("互换 Ctrl 与 Cmd", R.string.text_7d1a4301da31092e);
         IDS.put("拖动虚拟鼠标", R.string.text_537f1d58c460e682);
         IDS.put("被控端已通过组合键解除隐私屏。点击“锁定”将重新开启隐私屏，并禁止本机使用组合键解锁。", R.string.text_62c199f37bf95869);
         IDS.put("被控端版本过低，请升级到最新版本。", R.string.text_a569ce729c1d6e19);
@@ -259,7 +264,7 @@ final class LocalizationKeys {
         IDS.put("许可与版权声明", R.string.text_5c34f7d0e2124dca);
         IDS.put("许可与版权声明可离线查阅。", R.string.text_e24134b643a17975);
         IDS.put("设备身份保存失败，请检查安全存储", R.string.text_5e7628f043ce71d0);
-        IDS.put("设备身份及选择保存的访问密码使用 Android Keystore 加密。连接记录仅保存在本机，不纳入设备备份。剪贴板内容在结束会话时清除。离开应用后通过画中画或连接通知保持会话，可在应用或通知中断开。", R.string.text_5d35ee0d7945fcbc);
+        IDS.put("设备身份及选择保存的访问密码使用 Android Keystore 加密。连接记录仅保存在本机，不纳入设备备份。会话结束时清除应用内缓存的远端剪贴板文本。离开应用后通过画中画或连接通知保持会话，可在应用或通知中断开。", R.string.text_c7b97577fad7a3bd);
         IDS.put("设置", R.string.text_df3d58c7d84b85f2);
         IDS.put("设置，有新版本", R.string.text_4f8771952222a011);
         IDS.put("访问密码", R.string.text_f4f712d5be91721a);
@@ -331,11 +336,12 @@ final class LocalizationKeys {
         IDS.put("预览可能包含远程电脑上的个人或工作信息。开启后，每次连接会自动将一张画面保存在本机并显示在最近连接中。你可以随时关闭并清除。", R.string.text_3beca60bd0c654f7);
         IDS.put("高", R.string.text_b1c27820fec23edb);
         IDS.put("默认", R.string.text_844b8cc8dff7c1d8);
-        IDS.put("手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。", R.string.text_373755be8efae9c8);
+        IDS.put("手机全屏会话中，开启后画面随手机旋转，不受系统方向锁定影响。关闭后锁定当前方向。", R.string.text_e81c126513d33985);
         IDS.put("鼠标右键，按住并拖动，松开结束拖拽", R.string.text_1184a97edd8e1646);
         IDS.put("鼠标左键，按住并拖动，松开结束拖拽", R.string.text_926eaa3af0b5e48e);
         IDS.put("鼠标控制", R.string.text_269f39a07b4a4e01);
-        IDS.put("鼠标滚轮，上下滑动，可滑出按键范围", R.string.text_cba62aeeb4a63a23);
+        IDS.put("鼠标滚轮", R.string.text_d2f8a08c376d2e9f);
+        IDS.put("轻点可单击中键，上下滑动可滚动，长按后可拖动", R.string.text_9ec9daaf1a540f60);
         IDS.put("，丢包率 ", R.string.text_9aa238fc6121dede);
         IDS.put("，发送 ", R.string.text_0b5d16c21095fe10);
         IDS.put("，已保存密码", R.string.text_ba9a792d063a8c86);
@@ -459,7 +465,10 @@ final class LocalizationKeys {
         IDS.put("游戏按键", R.string.text_66dadd5c95cfa114);
         IDS.put("布局方案", R.string.text_a1d97a75d8ac35a1);
         IDS.put("复制布局", R.string.text_4891f08cd3ff1895);
-        IDS.put("添加按键", R.string.text_48952d45d053879f);
+        IDS.put("空白布局", R.string.text_43de059481c7c684);
+        IDS.put("方向摇杆", R.string.text_7345d127b36e33a0);
+        IDS.put("添加控件", R.string.text_7be0d8216f325b13);
+        IDS.put("点 + 添加控件，或点布局名称切换方案", R.string.text_df29d41a73d0a06d);
         IDS.put("上下切换编辑栏", R.string.text_d536afe77907ed12);
         IDS.put("重命名", R.string.text_0d0cbac2eee54113);
         IDS.put("名称无效或已存在", R.string.text_1eab42ae106362d7);
@@ -498,7 +507,7 @@ final class LocalizationKeys {
         IDS.put("锁屏并断开", R.string.text_563e96f5c3806409);
         IDS.put("其他控制端正在使用此设备", R.string.text_cb448b26e6e4220f);
         IDS.put("正在请求锁屏…", R.string.text_03a6c091cc4ad892);
-        IDS.put("未能确认锁屏，连接已保留。", R.string.text_e0b8bcd2c9b2d98d);
+        IDS.put("锁屏未成功，请手动锁屏后再断开连接。", R.string.text_10da4d058869f01c);
         IDS.put("强制中继连接", R.string.text_7ed8f91d833e03eb);
         IDS.put("控制端", R.string.text_46fb6889281c6f75);
         IDS.put("被控端", R.string.text_19e8822a72232927);
@@ -535,6 +544,16 @@ final class LocalizationKeys {
         IDS.put("传输记录", R.string.text_589de1433cbfdab4);
         IDS.put("暂无传输记录", R.string.text_990f283d1b1d7b57);
         IDS.put("已选 {0} 项", R.string.text_95d30bca39245514);
+        IDS.put("按键映射", R.string.text_97e6c6efe610a2a8);
+        IDS.put("本地按键", R.string.text_e4c24e53534cd7ed);
+        IDS.put("远端按键", R.string.text_b30ccd369e3fbd40);
+        IDS.put("原始按键", R.string.text_cec21e5d37685cee);
+        IDS.put("恢复默认", R.string.text_ba2e93e73037c71e);
+        IDS.put("部分快捷键可能只在本机生效，远端不会响应。", R.string.text_f35bed5b917f8286);
+        IDS.put("仅此设备", R.string.text_08730d895d4df14a);
+        IDS.put("映射方案", R.string.text_52abc59bf420f8ec);
+        IDS.put("快捷键习惯", R.string.text_ef145fe3ff2aa710);
+        IDS.put("物理位置", R.string.text_4c27174b03b8e495);
     }
     private LocalizationKeys() {}
 }

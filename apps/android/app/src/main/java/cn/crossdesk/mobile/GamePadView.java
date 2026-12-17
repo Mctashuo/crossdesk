@@ -34,6 +34,7 @@ final class GamePadView extends FrameLayout {
     private final NativeSession session;
     private final RemoteVideoView video;
     private final BooleanSupplier inputEnabled;
+    private final Runnable editingChanged;
     private final SharedPreferences prefs;
     private final float density;
     private final Pad pad;
@@ -58,11 +59,13 @@ final class GamePadView extends FrameLayout {
         }
     }
 
-    GamePadView(Context context, NativeSession session, RemoteVideoView video, BooleanSupplier inputEnabled) {
+    GamePadView(Context context, NativeSession session, RemoteVideoView video, BooleanSupplier inputEnabled,
+                Runnable editingChanged) {
         super(context);
         this.session = session;
         this.video = video;
         this.inputEnabled = inputEnabled;
+        this.editingChanged = editingChanged;
         density = getResources().getDisplayMetrics().density;
         prefs = context.getSharedPreferences("game_controls", Context.MODE_PRIVATE);
         pad = new Pad(context);
@@ -72,7 +75,7 @@ final class GamePadView extends FrameLayout {
         tool("✓", () -> setEditing(false)).setContentDescription(L10n.tr("完成"));
         profiles = tool("", this::chooseProfile);
         profiles.setMaxWidth(dp(150));
-        tool("+", () -> keyDialog("add", 0).show()).setContentDescription(L10n.tr("添加按键"));
+        tool("+", () -> keyDialog("add", 0).show()).setContentDescription(L10n.tr("添加控件"));
         tool("⇅", this::moveTools).setContentDescription(L10n.tr("上下切换编辑栏"));
         LayoutParams pos = new LayoutParams(-2, dp(44), Gravity.TOP | Gravity.LEFT);
         pos.setMargins(dp(12), dp(12), dp(12), dp(12));
@@ -109,15 +112,19 @@ final class GamePadView extends FrameLayout {
         tools.setVisibility(editing ? VISIBLE : GONE);
         profiles.setText(names.isEmpty() ? "" : names.get(active) + " ▾");
     }
+    boolean isEditing() { return editing; }
     void setEditing(boolean value) {
         if (editing == value) return;
         release();
         editing = value;
+        editingChanged.run();
         selectedId = 0;
         updateTools();
         pad.invalidate();
-        if (value)
-            Toast.makeText(getContext(), L10n.tr("轻点选中，双指缩放，再点编辑"), Toast.LENGTH_SHORT).show();
+        if (value) {
+            String hint = controls.isEmpty() ? "点 + 添加控件，或点布局名称切换方案" : "轻点选中，双指缩放，再点编辑";
+            Toast.makeText(getContext(), L10n.tr(hint), Toast.LENGTH_SHORT).show();
+        }
     }
     boolean toggleGameMouse() {
         return !editing && inputEnabled.getAsBoolean() && video.toggleGameMouse();
@@ -129,6 +136,7 @@ final class GamePadView extends FrameLayout {
             String saved = prefs.getString("layouts_v1", "");
             JSONObject q = new JSONObject()
                                .put("saved", saved)
+                               .put("blankName", L10n.tr("空白布局"))
                                .put("op", op)
                                .put("id", id)
                                .put("key", key)
@@ -169,7 +177,8 @@ final class GamePadView extends FrameLayout {
             controls.clear();
             JSONArray items = scene.getJSONArray("controls");
             for (int i = 0; i < items.length(); i++) controls.add(new Control(items.getJSONObject(i)));
-            if (op.equals("add")) selectedId = controls.get(controls.size() - 1).id;
+            if (op.equals("addStick")) selectedId = STICK;
+            if (op.equals("add") && !controls.isEmpty()) selectedId = controls.get(controls.size() - 1).id;
             updateTools();
             pad.invalidate();
         } catch (JSONException error) {
@@ -243,23 +252,29 @@ final class GamePadView extends FrameLayout {
             }));
         dialog.show();
     }
+    private Control stickControl() {
+        return !controls.isEmpty() && controls.get(0).id == STICK ? controls.get(0) : null;
+    }
     private AlertDialog.Builder keyDialog(String op, int id) {
         List<Integer> codes = new ArrayList<>();
         if (!op.equals("direction"))
             codes.addAll(Arrays.asList(-1, -2, -3));
         codes.addAll(keys.keySet());
         List<String> labels = new ArrayList<>();
-        if (op.equals("bind"))
+        if (op.equals("add") && stickControl() == null)
+            labels.add(L10n.tr("方向摇杆"));
+        else if (op.equals("bind"))
             labels.add(L10n.tr("删除"));
+        int firstKey = labels.size();
         for (int code : codes) labels.add(keyName(code));
         return new AlertDialog.Builder(getContext())
-            .setTitle(L10n.tr(op.equals("add") ? "添加按键" : "游戏按键"))
+            .setTitle(L10n.tr(op.equals("add") ? "添加控件" : "游戏按键"))
             .setItems(labels.toArray(new String[0]),
                 (d, i) -> {
-                    if (op.equals("bind") && i == 0)
-                        change("remove", id, 0);
+                    if (i < firstKey)
+                        change(op.equals("add") ? "addStick" : "remove", id, 0);
                     else
-                        change(op, id, codes.get(i - (op.equals("bind") ? 1 : 0)));
+                        change(op, id, codes.get(i - firstKey));
                 });
     }
     private void editControl(Control c) {
@@ -268,7 +283,8 @@ final class GamePadView extends FrameLayout {
             String[] labels = new String[4];
             for (int i = 0; i < 4; i++)
                 labels[i] = ARROWS[i] + "   " + keyName((directions >>> (8 * i)) & 255);
-            menu = new AlertDialog.Builder(getContext()).setTitle(L10n.tr("游戏按键"))
+            menu = new AlertDialog.Builder(getContext()).setTitle(L10n.tr("方向摇杆"))
+                       .setNegativeButton(L10n.tr("删除"), (d, i) -> change("remove", STICK, 0))
                        .setItems(labels, (d, i) -> keyDialog("direction", i).show());
         } else {
             menu = keyDialog("bind", c.id);
@@ -342,7 +358,7 @@ final class GamePadView extends FrameLayout {
         Pad(Context c) {
             super(c);
             synthesizedWheel = new SynthesizedMouseWheel(
-                    this, SynthesizedMouseWheel.isSupportedDevice(),
+                    this, HuaweiHonorInputCompat.isSupportedDevice(),
                     Math.round(SynthesizedMouseWheel.DEFAULT_STEP_DP * density),
                     this::handleTouchEvent,
                     null);
@@ -356,7 +372,9 @@ final class GamePadView extends FrameLayout {
             }
             return null;
         }
-        private void stick(Control c, float x, float y) {
+        private void stick(float x, float y) {
+            Control c = stickControl();
+            if (c == null) return;
             float travel = 46 * c.size / 100f;
             float dx = (x - c.x) / travel, dy = (y - c.y) / travel, len = Math.max(1, (float) Math.hypot(dx, dy));
             if (stickX == dx / len && stickY == dy / len)
@@ -495,7 +513,7 @@ final class GamePadView extends FrameLayout {
                 if (id == LOOK && e.getToolType(idx) == MotionEvent.TOOL_TYPE_FINGER && video.acceptsGameTaps())
                     lookTapBegan = e.getEventTime();
                 if (id == STICK)
-                    stick(c, x, y);
+                    stick(x, y);
                 else if (c != null)
                     session.gameInput(id, 1, 0, c.key);
             } else if (a == MotionEvent.ACTION_MOVE) {
@@ -514,7 +532,7 @@ final class GamePadView extends FrameLayout {
                         lookTapBegan = -1;
                     }
                     if (id == STICK)
-                        stick(controls.get(0), x, y);
+                        stick(x, y);
                     if (id == camera && (x != prev.x || y != prev.y))
                         session.gameInput(LOOK, 2 * (x - prev.x), 2 * (y - prev.y), 0);
                     prev.x = x;

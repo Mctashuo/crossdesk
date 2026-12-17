@@ -108,8 +108,11 @@ struct ContentView: View {
         .onValueChange(of: scenePhase) { phase in
             if phase == .active {
                 session.applicationDidBecomeActive()
-            } else if phase == .background {
-                session.applicationDidEnterBackground()
+            } else {
+                AppOrientation.suspend()
+                if phase == .background {
+                    session.applicationDidEnterBackground()
+                }
             }
         }
     }
@@ -1367,6 +1370,7 @@ private struct ServerSettingsView: View {
                 .pickerStyle(.segmented)
             }
             Toggle(NSLocalizedString("固定虚拟鼠标指针", comment: ""), isOn: profile.fixedMousePointer)
+            Toggle(NSLocalizedString("虚拟鼠标按键跟随指针", comment: ""), isOn: profile.mouseBarFollowsPointer)
             Toggle(NSLocalizedString("翻转滚轮方向", comment: ""), isOn: profile.invertWheel)
         }
         .listRowBackground(MobileTheme.surface)
@@ -1416,7 +1420,7 @@ private struct ServerSettingsView: View {
         .listRowBackground(MobileTheme.surface)
         Section(NSLocalizedString("屏幕方向", comment: "")) {
             settingsToggle(NSLocalizedString("自动旋转屏幕", comment: ""), isOn: profile.autoRotate,
-                           help: NSLocalizedString("手机全屏会话中，开启后跟随手机方向，关闭后保持横屏。", comment: ""))
+                           help: NSLocalizedString("手机全屏会话中，开启后画面随手机旋转，不受系统方向锁定影响。关闭后锁定当前方向。", comment: ""))
         }
         .listRowBackground(MobileTheme.surface)
     }

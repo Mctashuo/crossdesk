@@ -14,6 +14,7 @@ import { AnnouncementInbox, AnnouncementItem, AnnouncementRequest, AnnouncementR
 import { VideoSettings, VideoValues, NetworkStatistics, NetworkReport, RecentPresence, PresenceMessage, asciiKey } from './ControllerModels';
 
 interface Command {
+  swap?: boolean;
   windowsUnlock?: boolean; target?: string; blank?: boolean;
   fileId?: number;
   viewOnly?: boolean;
@@ -36,13 +37,14 @@ interface NativeEvent {
   fileId?: number;
   surfaceEpoch?: number;
   shape?: number; hotX?: number; hotY?: number; scale?: number;
+  x?: number; y?: number;
   type: string; session: number; connection?: number; status?: number; controller?: boolean; generation?: number;
   id?: string; identity?: string; message?: Object; report?: NetworkReport; width?: number; height?: number;
   surface?: string; displayId?: number; detail?: string; frame?: number; latency?: number; latencyCount?: number; text?: string; reason?: string; name?: string; progress?: number;
   sending?: boolean; path?: string; ok?: boolean; request?: number | string; latest?: string;
 }
 export interface RemoteDisplay { name: string; left?: number; top?: number; right?: number; bottom?: number; }
-interface HostInfo { uses_wayland_pointer?: boolean; lock_on_disconnect?: boolean; other_controllers_connected?: boolean; supports_microphone?: boolean; host_name: string; platform: string; app_version: string; supports_video_settings: boolean; supports_high_frame_rate?: boolean; supports_text_input?: boolean; supports_native_touch?: boolean; supports_native_pen?: boolean; supports_relative_mouse?: boolean; displays: RemoteDisplay[]; display_resolutions?: ResolutionDisplay[]; }
+interface HostInfo { uses_wayland_pointer?: boolean; lock_on_disconnect?: boolean; other_controllers_connected?: boolean; supports_microphone?: boolean; host_name: string; platform: string; app_version: string; supports_video_settings: boolean; supports_high_frame_rate?: boolean; supports_text_input?: boolean; prefers_ime_keys?: boolean; supports_native_touch?: boolean; supports_native_pen?: boolean; supports_relative_mouse?: boolean; displays: RemoteDisplay[]; display_resolutions?: ResolutionDisplay[]; }
 interface SettingAck { quality: number; frame_rate: number; preference: number; request_id: number; accepted: boolean; }
 interface ServiceStatus { available: boolean; interactive_stage?: string; }
 interface VideoCodecStatus { encoder: string; capture_method?: string; }
@@ -54,6 +56,7 @@ interface TrustInfo { pairing: string; fingerprint: string; }
 export interface CursorBitmap {
   rgba: ArrayBuffer; width: number; height: number; scale: number; hotX: number; hotY: number;
 }
+interface HostCursor { displayId: number; x: number; y: number; }
 
 @Observed
 export class MobileState {
@@ -66,7 +69,9 @@ export class MobileState {
   microphoneSharing: boolean = false;
   cursorShape: number = 0;
   cursorBitmap?: CursorBitmap;
+  hostCursor: HostCursor | undefined = undefined;
   supportsTextInput: boolean = false;
+  prefersImeKeys: boolean = false;
   supportsNativeTouch: boolean = false;
   supportsNativePen: boolean = false;
   supportsRelativeMouse: boolean = false;
@@ -100,8 +105,14 @@ export class MobileState {
   viewOnly: boolean = false;
   relative: boolean = true;
   virtualMouseVisible: boolean = true;
+  gameMouseVisible: boolean = false;
   fixedMousePointer: boolean = false;
+  mouseBarFollowsPointer: boolean = false;
   invertWheel: boolean = false;
+  swapMacCtrlCmd: boolean = false;
+  keyboardProfile: string = '';
+  mappedKeys: number[] = [];
+  mappedShortcuts: number[] = [];
   gameMode: boolean = false;
   nativeTouch: boolean = false;
   profileDevice: string = '';
@@ -110,6 +121,7 @@ export class MobileState {
   previews: boolean = false;
   videoPreference: number = 1;
   autoRotate: boolean = true;
+  lockedLandscape: boolean = false;
   autoPictureInPicture: boolean = true;
   fixedPicture: boolean = false;
   recommendedQuality: number = 1;
@@ -440,6 +452,7 @@ export class MobileController {
     this.resolutionScope = this.scope();
     this.state.deliveryStatus = '';
     this.state.connecting = true; this.state.ready = false; this.state.modal = 'connecting'; this.state.notice = '';
+    this.state.keyboardProfile = ''; this.state.mappedKeys = []; this.state.mappedShortcuts = [];
     this.state.muted = false; this.state.platform = ''; this.state.hostName = '';
     this.state.transfers = new MobileTransfers();
     this.state.remoteFiles = new RemoteFiles();
@@ -497,7 +510,9 @@ export class MobileController {
     this.privacyScreen = new RemotePrivacyScreen(); this.syncPrivacy();
     this.state.cursorShape = 0;
     this.state.cursorBitmap = undefined;
+    this.state.hostCursor = undefined;
     this.state.supportsTextInput = false;
+    this.state.prefersImeKeys = false;
     this.state.supportsNativeTouch = false;
     this.state.supportsNativePen = false;
     this.state.supportsRelativeMouse = false;
@@ -517,6 +532,7 @@ export class MobileController {
   toggleViewOnly(): void {
     if (!this.state.ready) return;
     this.release();
+    this.state.hostCursor = undefined;
     this.state.viewOnly = !this.state.viewOnly;
     this.send({ op: 'viewOnly', connection: this.connection, viewOnly: this.state.viewOnly });
     if (this.state.viewOnly) { this.state.remoteFiles = new RemoteFiles(); this.stopMicrophone(); this.cancelWindowsUnlock(); }
@@ -568,7 +584,24 @@ export class MobileController {
     }
     this.send({ op: 'pointer', x: x, y: y, flag: flag, scroll: scroll });
   }
-  physicalKey(code: number, down: boolean): void { if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return; this.send({ op: 'key', code: code, down: down }); }
+  mappingKey(device: boolean): string {
+    return 'keyboardMapping/' + this.state.platform + (device ? '/' + this.scope() + '/' + this.connectingId : '');
+  }
+  loadKeyboardMapping(): void {
+    const profile = this.store.text(this.mappingKey(true), this.store.text(this.mappingKey(false)));
+    if (profile === this.state.keyboardProfile) return;
+    this.release();
+    const request: Record<string, string> = { 'profile': profile };
+    const result = JSON.parse(bridge.mobileKeyboardMapping(JSON.stringify(request))) as Record<string, number[]>;
+    this.state.mappedKeys = result['typing'] ?? [];
+    this.state.mappedShortcuts = result['shortcuts'] ?? [];
+    this.state.keyboardProfile = profile;
+  }
+  physicalKey(code: number, down: boolean): void {
+    if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
+    this.send({ op: 'key', code: code, down: down, text: this.state.gameMode ? '' : this.state.keyboardProfile,
+      swap: this.state.platform === 'macos' && this.state.swapMacCtrlCmd });
+  }
   key(code: number, down: boolean): void { if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return; this.send({ op: 'virtualKey', code: code, down: down }); }
   chord(code: number, modifiers: number[] = []): void {
     if (this.state.viewOnly || !this.state.ready || !this.state.consent || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
@@ -586,14 +619,27 @@ export class MobileController {
     for (const c of text) { const code = asciiKey(c); this.chord(code & 255, code & 256 ? [16] : []); }
   }
   setFixedMousePointer(value: boolean): void {
+    this.setMouseBarMode(value, false);
+  }
+  setMouseBarFollowsPointer(value: boolean): void {
+    this.setMouseBarMode(false, value);
+  }
+  private setMouseBarMode(pinned: boolean, follows: boolean): void {
     this.release();
-    this.state.fixedMousePointer = value; this.saveSetting('fixedMousePointer', value);
+    this.state.fixedMousePointer = pinned;
+    this.state.mouseBarFollowsPointer = follows;
+    if (this.state.devicePreferencesEnabled)
+      this.store.setSessionPreferences(this.scope(), this.state.profileDevice, this.sessionPreferences());
+    else this.store.setMouseBarMode(pinned, follows);
   }
   setInvertWheel(value: boolean): void {
     this.state.invertWheel = value; this.saveSetting('invertWheel', value);
   }
   setVirtualMouseVisible(value: boolean): void {
     this.state.virtualMouseVisible = value; this.saveSetting('virtualMouseVisible', value);
+  }
+  setGameMouseVisible(value: boolean): void {
+    this.state.gameMouseVisible = value; this.saveSetting('gameMouseVisible', value);
   }
   setRelative(value: boolean): void { this.release(); this.state.relative = value; this.saveSetting('relative', value); }
   mute(): void { this.state.muted = !this.state.muted; this.platform.setMuted(this.state.muted); this.send({ op: 'mute', muted: this.state.muted }); }
@@ -605,13 +651,20 @@ export class MobileController {
   selectProfile(id: string): VideoSettings {
     const custom = id ? this.store.recent(this.scope()).find((d: RecentDevice) => d.id === id)?.sessionPreferences : undefined;
     this.state.profileDevice = id; this.state.devicePreferencesEnabled = !!custom;
-    // Profiles without this field previously used the global landscape lock.
-    const legacyAutoRotate = !this.store.flag('autoLandscape', false);
-    this.state.autoRotate = custom ? (custom.autoRotate ?? legacyAutoRotate) : this.store.flag('autoRotate', legacyAutoRotate);
+    // A disabled auto-rotate switch without a saved direction defaults to portrait.
+    const legacyLandscape = this.store.flag('autoLandscape');
+    this.state.autoRotate = custom ? (custom.autoRotate ?? !legacyLandscape) : this.store.flag('autoRotate', !legacyLandscape);
+    this.state.lockedLandscape = custom
+      ? (custom.lockedLandscape ?? (legacyLandscape && custom.autoRotate === undefined))
+      : this.store.flag('lockedLandscape', legacyLandscape && !this.store.has('autoRotate'));
     this.state.relative = custom?.relative ?? this.store.flag('relative', true);
     this.state.virtualMouseVisible = custom?.virtualMouseVisible ?? this.store.flag('virtualMouseVisible', true);
+    this.state.gameMouseVisible = custom ? (custom.gameMouseVisible ?? false) : this.store.flag('gameMouseVisible', false);
     this.state.fixedMousePointer = custom ? (custom.fixedMousePointer ?? false) : this.store.flag('fixedMousePointer', false);
+    this.state.mouseBarFollowsPointer = !this.state.fixedMousePointer &&
+      (custom ? (custom.mouseBarFollowsPointer ?? false) : this.store.flag('mouseBarFollowsPointer', false));
     this.state.invertWheel = custom ? (custom.invertWheel ?? false) : this.store.flag('invertWheel', false);
+    this.state.swapMacCtrlCmd = custom ? (custom.swapMacCtrlCmd ?? false) : this.store.flag('swapMacCtrlCmd', false);
     this.state.fixedPicture = custom?.fixedPicture ?? this.store.flag('fixedPicture');
     this.state.gameMode = custom?.gameMode ?? this.store.flag('gameMode');
     this.state.nativeTouch = custom?.nativeTouch ?? this.store.flag('nativeTouch');
@@ -626,9 +679,10 @@ export class MobileController {
   }
   private sessionPreferences(): SessionPreferences {
     const s = this.state;
-    return { relative: s.relative, virtualMouseVisible: s.virtualMouseVisible,
-      fixedMousePointer: s.fixedMousePointer, invertWheel: s.invertWheel,
-      fixedPicture: s.fixedPicture, autoRotate: s.autoRotate,
+    return { relative: s.relative, virtualMouseVisible: s.virtualMouseVisible, gameMouseVisible: s.gameMouseVisible,
+      fixedMousePointer: s.fixedMousePointer, mouseBarFollowsPointer: s.mouseBarFollowsPointer, invertWheel: s.invertWheel,
+      swapMacCtrlCmd: s.swapMacCtrlCmd,
+      fixedPicture: s.fixedPicture, autoRotate: s.autoRotate, lockedLandscape: s.lockedLandscape,
       gameMode: s.gameMode, nativeTouch: s.nativeTouch, videoPreference: s.videoPreference,
       defaultQuality: s.defaultQuality, defaultRate: s.defaultRate };
   }
@@ -700,8 +754,11 @@ export class MobileController {
   }
   setAutoRotate(value: boolean): void {
     this.state.autoRotate = value;
-    this.saveSetting('autoRotate', value);
-    if (this.state.ready) this.platform.setAutoRotate(value);
+    if (!value) this.state.lockedLandscape = this.platform.isLandscape();
+    if (this.state.devicePreferencesEnabled)
+      this.store.setSessionPreferences(this.scope(), this.state.profileDevice, this.sessionPreferences());
+    else this.store.setRotation(value, this.state.lockedLandscape);
+    if (this.state.ready) this.platform.setAutoRotate(value, this.state.lockedLandscape);
   }
   setPreviews(value: boolean): void {
     this.store.put('previews', value); this.state.previews = value;
@@ -950,6 +1007,11 @@ export class MobileController {
       if (e.text) this.toast(tr(e.text));
     }
     else if (e.type === 'cursor') this.receiveCursor(e);
+    else if (e.type === 'cursorPosition') {
+      const displayId = e.displayId ?? -1;
+      this.state.hostCursor = this.state.viewOnly && displayId >= 0 ?
+        { displayId: displayId, x: e.x ?? 0, y: e.y ?? 0 } : undefined;
+    }
     else if (e.type === 'frame') {
       if (this.videoSurface === '0' || e.surfaceEpoch !== this.surfaceEpoch) return;
       if (e.displayId !== undefined && e.displayId !== this.state.selectedDisplay) return;
@@ -1119,7 +1181,7 @@ export class MobileController {
         this.history();
       }
     }).catch(() => this.toast(tr("密码保存失败，本次连接仍可使用")));
-    this.platform.connected(this.state.autoRotate, this.state.autoPictureInPicture);
+    this.platform.connected(this.state.autoRotate, this.state.autoPictureInPicture, this.state.lockedLandscape);
     this.presentWindowsUnlock();
     this.syncResolutions();
     if (this.video.supported && this.video.requestId === 0) this.sendVideo(this.video.selection, 0);
@@ -1164,11 +1226,13 @@ export class MobileController {
       const textInput = info.supports_text_input === true;
       if (this.state.supportsTextInput !== textInput) this.release();
       this.state.supportsTextInput = textInput;
+      this.state.prefersImeKeys = info.platform === 'windows' ||
+        (info.platform === 'macos' && info.prefers_ime_keys !== false);
       this.state.supportsNativeTouch = info.supports_native_touch === true;
       this.state.supportsNativePen = info.supports_native_pen === true;
       this.state.supportsRelativeMouse = info.supports_relative_mouse === true;
       this.waylandPointer = info.uses_wayland_pointer === true;
-      this.state.platform = info.platform; this.state.hostName = info.host_name;
+      this.state.platform = info.platform; this.loadKeyboardMapping(); this.state.hostName = info.host_name;
       this.state.displays = Array.isArray(info.displays) ? info.displays.slice(0, 8) : [];
       this.resolutions.host(info.display_resolutions === undefined ? [] : info.display_resolutions); this.syncResolutions();
       this.store.metadata(this.scope(), this.connectingId, info.host_name, info.platform);

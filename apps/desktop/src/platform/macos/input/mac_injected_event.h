@@ -24,8 +24,11 @@ inline void PostInjectedPointerEvent(CGEventRef event, CGEventFlags flags) {
       result |= pair.aggregate | pair.sides[0].mask | pair.sides[1].mask;
     return result;
   }();
-  // Keep unrelated source flags, including Caps Lock and non-coalesced motion.
-  CGEventSetFlags(event, (CGEventGetFlags(event) & ~mask) | (flags & mask));
+  // Scroll events share the keyboard's HID source. Drop stale key classes
+  // while preserving Caps Lock and non-coalesced motion.
+  constexpr CGEventFlags key_classes = kCGEventFlagMaskSecondaryFn |
+      kCGEventFlagMaskNumericPad | kCGEventFlagMaskHelp;
+  CGEventSetFlags(event, (CGEventGetFlags(event) & ~(mask | key_classes)) | (flags & mask));
   if (CGEventGetType(event) != kCGEventScrollWheel)
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, kCrossDeskInjectedEvent);
   CGEventPost(kCGHIDEventTap, event);

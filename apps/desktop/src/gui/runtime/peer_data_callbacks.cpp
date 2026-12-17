@@ -26,7 +26,6 @@
 #include "platform.h"
 #include "rd_log.h"
 #include "runtime/gui_runtime.h"
-#include "runtime/privacy_session_policy.h"
 #include "screen_capturer.h"
 #include "web_clipboard_protocol.h"
 #ifdef __OHOS__
@@ -39,7 +38,6 @@
 #include "interactive_desktop.h"
 #include "platform/windows/input/absolute_mouse_coordinates.h"
 #include "service_host.h"
-#include "unattended_config.h"
 #endif
 
 namespace crossdesk {
@@ -48,12 +46,10 @@ namespace {
 #if _WIN32
 constexpr uint32_t kSecureDesktopInputLogIntervalMs = 2000;
 
-bool BuildAbsoluteMousePosition(const std::vector<DisplayInfo> &displays,
+bool BuildAbsoluteMousePosition(const std::vector<DisplayInfo>& displays,
                                 int display_index, float normalized_x,
-                                float normalized_y, int *absolute_x_out,
-                                int *absolute_y_out) {
-  if (absolute_x_out == nullptr || absolute_y_out == nullptr ||
-      display_index < 0 || display_index >= static_cast<int>(displays.size())) {
+                                float normalized_y, POINT& point) {
+  if (display_index < 0 || display_index >= static_cast<int>(displays.size())) {
     return false;
   }
 
@@ -63,8 +59,8 @@ bool BuildAbsoluteMousePosition(const std::vector<DisplayInfo> &displays,
     return false;
   }
 
-  *absolute_x_out = MouseDisplayCoordinate(normalized_x, display.left, display.width);
-  *absolute_y_out = MouseDisplayCoordinate(normalized_y, display.top, display.height);
+  point.x = MouseDisplayCoordinate(normalized_x, display.left, display.width);
+  point.y = MouseDisplayCoordinate(normalized_y, display.top, display.height);
   return true;
 }
 
@@ -330,18 +326,14 @@ void PeerEventHandler::OnReceiveDataBuffer(
         !runtime->IsAuthorizedController(remote_id) ||
         !runtime->devices_.SupportsDisplayWindows()) return;
     std::unique_lock lock(runtime->connection_status_mutex_);
-    if (!runtime->controller_connection_epochs_.contains(remote_id)) return;
-    if (remote_action.window_displays.empty()) {
-      runtime->controller_display_windows_.erase(remote_id);
-    } else {
+    auto it = runtime->controller_displays_.find(remote_id);
+    if (it == runtime->controller_displays_.end()) return;
+    it->second.windows = std::move(remote_action.window_displays);
 #ifdef _WIN32
-      const bool separate_cursor = !PrivacySessionPolicy::IsWebController(remote_id);
+    it->second.separate_window_cursor = it->second.separate_main_cursor;
 #else
-      const bool separate_cursor = remote_action.separate_display_cursor;
+    it->second.separate_window_cursor = remote_action.separate_display_cursor;
 #endif
-      runtime->controller_display_windows_[remote_id] = {
-          std::move(remote_action.window_displays), separate_cursor};
-    }
     return;
   }
   if (remote_action.type == ControlType::microphone_request) {
@@ -467,8 +459,10 @@ void PeerEventHandler::OnReceiveDataBuffer(
     return;
   }
   if (remote_action.type == ControlType::privacy_status) {
-    if (auto props = runtime->FindRemoteSession(remote_id)) {
-      if (source_id != props->control_data_label_) return;
+    const auto& props = viewer;
+    if (!props || source_id != props->control_data_label_) return;
+    std::optional<bool> confirmed;
+    {
       std::lock_guard lock(props->privacy_status_mutex_);
       if (!props->privacy_status_received_ ||
           static_cast<int32_t>(remote_action.ps.revision - props->privacy_status_.revision) >= 0) {
@@ -481,12 +475,14 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->privacy_status_ = remote_action.ps;
         props->privacy_status_received_ = true;
         props->privacy_status_tick_ = SDL_GetTicks();
-        if (static_cast<int32_t>(remote_action.ps.revision - props->privacy_request_revision_) > 0 &&
-            remote_action.ps.state != PrivacyState::starting &&
-            remote_action.ps.state != PrivacyState::stopping)
-          props->privacy_command_pending_ = false;
+        if (props->privacy_unlock_notice_ || remote_action.ps.state == PrivacyState::on ||
+            remote_action.ps.state == PrivacyState::starting)
+          props->privacy_restore_pending_ = false;
+        confirmed = props->privacy_request_.Confirm(remote_action.ps, props->privacy_status_tick_);
       }
     }
+    if (confirmed && !props->closing_ && props->connection_status_ == MiniRtcConnectionConnected)
+      runtime->SaveToolbarPreference(*props, &ToolbarPreferences::privacy_screen, *confirmed);
     return;
   }
   if (remote_action.type == ControlType::privacy_command) {
@@ -634,17 +630,34 @@ void PeerEventHandler::OnReceiveDataBuffer(
         const auto platform = remote_action.i.platform;
         auto layout_mode = KeyboardLayoutMode::Physical;
         if (remote_action.i.supports_text_input) {
+          layout_mode = KeyboardLayoutMode::PhysicalWithText;
           if (platform == HostPlatform::Linux) layout_mode = KeyboardLayoutMode::Text;
 #if defined(__linux__) && !defined(__OHOS__)
-          if (platform == HostPlatform::Windows) layout_mode = KeyboardLayoutMode::WindowsIme;
-#endif
-#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
-          if (platform == HostPlatform::MacOS) layout_mode = KeyboardLayoutMode::Text;
+          // Sending '?' as text bypasses the Windows IME. Forward Shift+/
+          // so the host can choose between full-width and ASCII punctuation.
+          if (platform == HostPlatform::Windows) layout_mode = KeyboardLayoutMode::Ime;
 #endif
         }
+#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
+        if (platform == HostPlatform::MacOS) {
+          // Older Macs can advertise text while an IME is already active.
+          // Keep ordinary typing keys available to that IME until the host
+          // explicitly identifies a plain keyboard layout.
+          if (remote_action.prefers_ime_keys.value_or(false))
+            layout_mode = KeyboardLayoutMode::Ime;
+          else if (remote_action.i.supports_text_input)
+            layout_mode = remote_action.prefers_ime_keys.has_value()
+                              ? KeyboardLayoutMode::Text
+                              : KeyboardLayoutMode::ImeFallback;
+        }
+#endif
+        props->supports_text_input_ = remote_action.i.supports_text_input;
         props->keyboard_layout_mode_ = layout_mode;
         props->microphone_supported_ = remote_action.i.supports_microphone;
-        props->remote_platform_ = remote_action.i.platform;
+        if (props->remote_platform_ != platform) {
+          props->remote_platform_ = platform;
+          props->LoadKeyboardMapping(*runtime->config_center_);
+        }
         props->recent_platform_ = remote_action.i.platform;
         props->remote_app_version_ = IsValidAppVersion(remote_action.i.app_version)
                                         ? remote_action.i.app_version : "";
@@ -714,6 +727,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
                             remote_action.i.left[i], remote_action.i.top[i],
                             remote_action.i.right[i], remote_action.i.bottom[i]));
           }
+          props->display_windows_.SetDisplayCount(props->display_info_list_.size());
         }
         props->recent_connection_dirty_ = true;
       }
@@ -831,7 +845,14 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
     return InputOutcome::ignored;
   }
 
-  const int display = selected_display_.load();
+  int display = remote_action.mouse_display;
+  if (remote_action.type == ControlType::touch_frame ||
+      (remote_action.type == ControlType::mouse && display < 0)) {
+    std::shared_lock lock(connection_status_mutex_);
+    const auto it = controller_displays_.find(remote_id);
+    if (it == controller_displays_.end()) return InputOutcome::ignored;
+    display = it->second.main_slot;
+  }
   if (remote_action.type == ControlType::touch_frame)
     return devices_.ApplyTouch(remote_id, remote_action, display);
   if (is_server_mode_ && remote_action.type == ControlType::mouse) {
@@ -847,17 +868,16 @@ InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
   if (remote_action.type == ControlType::mouse) {
     return devices_.ApplyRemoteMouse(remote_id, remote_action.m.flag,
         [this, &remote_id, &remote_action, display] {
-          return InjectRemoteMouse(remote_id, remote_action,
-              remote_action.mouse_display >= 0 ? remote_action.mouse_display : display);
+          return InjectRemoteMouse(remote_id, remote_action, display);
         });
   } else if (remote_action.type == ControlType::keyboard) {
     return keyboard_.ApplyRemoteEvent(remote_id, remote_action);
   } else if (remote_action.type == ControlType::keyboard_state) {
     return keyboard_.ApplyRemoteState(remote_id, remote_action);
   } else if (remote_action.type == ControlType::display_id) {
-    const int ret = devices_.SwitchDisplay(remote_action.d);
+    const int ret = devices_.SwitchDisplay(remote_id, remote_action.d);
     if (ret == 0) return InputOutcome::applied;
-    LOG_WARN("Display switch skipped, invalid display_id={}", remote_action.d);
+    LOG_WARN("Display switch failed, display_id={}", remote_action.d);
     return InputOutcome::failed;
   }
   return InputOutcome::ignored;
@@ -883,13 +903,24 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
   }
   if (!translated) locked_mouse_motion_.erase(remote_id);
   if (is_server_mode_) {
-    static const bool process_elevated = IsAdministratorProcess();
+    POINT target{};
+    const auto map_position = [&] {
+      return BuildAbsoluteMousePosition(devices_.display_info_list(), display,
+                                        mouse.x, mouse.y, target);
+    };
+    // A first click may activate a higher-integrity window. Avoid hit testing and
+    // copying the display list on the ordinary mouse-move path.
+    const bool has_target = mouse.flag != MouseFlag::move &&
+                            (mouse.relative ? GetPhysicalCursorPos(&target) != FALSE
+                                            : map_position());
     std::string response;
     bool attempted_user_input = false;
     const bool delivered = DispatchDesktopInput(
         [&] {
           return ShouldTryUserDesktopInput(windows_consent_ui_.load(),
-                                           local_service_available_.load(), process_elevated);
+                                           local_service_available_.load(),
+                                           WindowsInputKind::mouse,
+                                           has_target ? &target : nullptr);
         },
         [&] {
           attempted_user_input = true;
@@ -912,13 +943,16 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
               y = std::lround(std::clamp(mouse.dy, -kMaxRelativeMouseDelta,
                                          kMaxRelativeMouseDelta));
             }
-          } else if (!BuildAbsoluteMousePosition(devices_.display_info_list(), display,
-                                                 mouse.x, mouse.y, &x, &y)) {
-            LOG_WARN(
-                "Secure desktop mouse injection skipped, invalid display "
-                "mapping: display_index={}, x={}, y={}",
-                display, remote_action.m.x, remote_action.m.y);
-            return {};
+          } else {
+            if (!has_target && !map_position()) {
+              LOG_WARN(
+                  "Secure desktop mouse injection skipped, invalid display "
+                  "mapping: display_index={}, x={}, y={}",
+                  display, remote_action.m.x, remote_action.m.y);
+              return {};
+            }
+            x = target.x;
+            y = target.y;
           }
 
           response = devices_.SendServiceMouseCommand(x, y, mouse);

@@ -83,8 +83,11 @@ struct GuiApplication::ServerTrial {
 };
 
 bool GuiApplication::ServerBusy() {
-  if (!IdConnectionsAllowed() || HasActiveSession() || !pending_reconnects_.empty() ||
-      IdPeerCleanupFailed())
+  return !IdConnectionsAllowed() || SessionWorkPending();
+}
+
+bool GuiApplication::SessionWorkPending() {
+  if (HasActiveSession() || !pending_reconnects_.empty() || IdPeerCleanupFailed())
     return true;
   {
     std::shared_lock lock(remote_sessions_mutex_);
@@ -162,6 +165,15 @@ void GuiApplication::FinishServerSwitch(SwitchState state) {
   server_switching_ = false;
 #if defined(__linux__) && !defined(__OHOS__)
   if (HeadlessConsole::Instance().active()) HeadlessConsole::Instance().Notify(ServerCommand("status"));
+#endif
+#if CROSSDESK_HAS_DEVICE_CLI
+  if (device_operation_ == device_cli::Operation::Server) {
+    FinishDeviceServerSwitch();
+#ifdef _WIN32
+    if (unattended_host_) PublishLocalHostStatus();
+#endif
+    return;
+  }
 #endif
 #ifdef _WIN32
   if (unattended_host_ && change.request) {
@@ -279,6 +291,9 @@ void GuiApplication::TickServerSwitch() {
     return FinishServerSwitch(SwitchState::Storage);
   }
   FinishServerSwitch(SwitchState::Idle);
+#if CROSSDESK_HAS_DEVICE_CLI
+  if (device_cli_only_) return;
+#endif
   ApplySettingsFromConfig(true);
 }
 
@@ -349,7 +364,6 @@ std::string GuiApplication::ServerCommand(const std::string& command) {
                      [&](const auto& row) { return row.Key() == server->Key(); })) {
       list.push_back(*server);
       if (!config_center_->SaveServers(list)) return "cannot save server list";
-      server_menu_signature_.clear();
     }
   }
   auto action = SwitchAction::Select;

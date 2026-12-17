@@ -1,11 +1,11 @@
 function setup_options_and_dependencies(enable_dependencies)
     option("CROSSDESK_UPDATE_PUBLIC_KEY")
         set_showmenu(true)
-        set_description("Ed25519 public key (64 lowercase hex characters); empty disables automatic installation")
+        set_description("Ed25519 public key (64 lowercase hex characters); empty disables in-app updates")
     option_end()
 
     option("CROSSDESK_VERSION")
-        set_default("1.7.10")
+        set_default("1.7.13")
         set_showmenu(true)
         set_description("Set CROSSDESK_VERSION for build")
     option_end()
@@ -73,8 +73,5 @@ function setup_options_and_dependencies(enable_dependencies)
     end
     add_requires("openssl3 3.3.2", {system = false})
     if not is_plat("macosx") then add_requires("libcurl 8.21.0") end
-    -- cpp-httplib dropped 32-bit targets in 0.23.
-    local httplib_version = is_plat("windows") and is_arch("x86") and "v0.22.0" or "v0.26.0"
-    add_requires("cpp-httplib " .. httplib_version, {configs = {ssl = true}})
     add_requires("tinyfiledialogs 3.15.1")
 end
