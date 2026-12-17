@@ -18,11 +18,13 @@
 #include <IOKit/graphics/IOGraphicsLib.h>
 #include <IOSurface/IOSurface.h>
 #include <ScreenCaptureKit/ScreenCaptureKit.h>
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <vector>
 #include "display_info.h"
 #include <display_stream_id.h>
@@ -149,6 +151,7 @@ API_AVAILABLE(macos(14.0))
 - (void)releaseCapturer;
 - (void)privacyCoversChanged:(NSNotification*)notification;
 - (void)scheduleHealthCheck:(uint64_t)session;
+- (void)scheduleSettleRefresh:(uint64_t)session after:(std::chrono::milliseconds)delay;
 - (void)configurationFinished:(SCStream*)stream generation:(uint64_t)generation
                      revision:(uint64_t)revision complete:(BOOL)complete
                 configuration:(SCStreamConfiguration*)configuration error:(NSError*)error;
@@ -215,6 +218,13 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
   // ARC holds one SCK surface for late viewers and receiver recovery.
   id __strong idle_image_ = nil;
   Clock::time_point last_delivery_{};
+  // After motion stops, offer the final image again so the encoder can add
+  // the detail a moving page gave up. Offsets are from the last new frame.
+  static constexpr std::array<std::chrono::milliseconds, 2> kSettleRefreshDelays{
+      std::chrono::milliseconds(150), std::chrono::milliseconds(450)};
+  Clock::time_point last_new_frame_{};
+  size_t settle_step_ = 0;
+  bool settle_pending_ = false;
   void SetCaptureDisplays(const std::vector<CGDirectDisplayID>& display_ids);
   bool invalid_stream_id_logged_ = false;
   bool native_output_logged_ = false;
@@ -237,6 +247,8 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSckImpl : public ScreenCapturer {
                              NSError* error);
   void RetryPrivacyFilter();
   bool CheckCaptureHealth(uint64_t session);
+  // Returns the delay until the next settle refresh, or nullopt when done.
+  std::optional<std::chrono::milliseconds> CheckSettleRefresh(uint64_t session);
   void CaptureConfigurationChanged() { StartOrReconfigureCapturer(); }
   void ScreenParametersChanged() {
     {
@@ -540,6 +552,10 @@ int ScreenCapturerSckImpl::Start(bool show_cursor) {
     suspended_since_ = {};
     capture_attempt_started_ = Clock::now();
     session = ++capture_session_;
+    // A settle timer of an earlier session ends on its session check, but its
+    // helper may already be released. Never let it block the new session.
+    settle_pending_ = false;
+    settle_step_ = kSettleRefreshDelays.size();
     helper = helper_;
     invalid_stream_id_logged_ = false;
     native_output_logged_ = false;
@@ -639,6 +655,8 @@ int ScreenCapturerSckImpl::Stop() {
   recovery_attempt_ = 0;
   suspended_since_ = {};
   ++capture_session_;
+  settle_pending_ = false;
+  settle_step_ = kSettleRefreshDelays.size();
   configuration_in_flight_ = reconfigure_pending_ = false;
   applied_configuration_ = nil;
   ++configuration_generation_;
@@ -1007,6 +1025,8 @@ void ScreenCapturerSckImpl::RecoverCapture(uint64_t generation,
     } else {
       capture_requested_ = false;
       ++capture_session_;
+      settle_pending_ = false;
+      settle_step_ = kSettleRefreshDelays.size();
       LOG_INFO("ScreenCaptureKit capture ended: {}", reason);
     }
     if (privacy_) {
@@ -1136,6 +1156,8 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
   std::string stream_id;
   bool log_native_output = false;
   bool restarted = false;
+  SckHelper* settle_helper = nil;
+  uint64_t settle_session = 0;
   {
     std::lock_guard<std::mutex> lock(lock_);
     if (!_on_data || !capture_requested_ || source != stream_ || awaiting_recovery_filter_) {
@@ -1169,6 +1191,13 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
     if (!configuration_in_flight_ || !applied_configuration_ || idle_image_)
       idle_image_ = (__bridge id)pixelBuffer;
     last_delivery_ = Clock::now();
+    last_new_frame_ = last_delivery_;
+    settle_step_ = 0;
+    if (!settle_pending_ && helper_) {
+      settle_pending_ = true;
+      settle_helper = helper_;
+      settle_session = capture_session_;
+    }
     if (!native_output_logged_) {
       native_output_logged_ = true;
       log_native_output = true;
@@ -1180,6 +1209,48 @@ void ScreenCapturerSckImpl::OnNewCVPixelBuffer(SCStream* source,
   }
   if (restarted) callback(nullptr, kBackendReset, 0, 0, "", nullptr);
   DeliverPixelBuffer(callback, stream_id, pixelBuffer);
+  if (settle_helper)
+    [settle_helper scheduleSettleRefresh:settle_session after:kSettleRefreshDelays[0]];
+}
+
+std::optional<std::chrono::milliseconds> ScreenCapturerSckImpl::CheckSettleRefresh(
+    uint64_t session) {
+  __attribute__((objc_precise_lifetime)) id image = nil;
+  cb_desktop_data callback;
+  std::string stream_id;
+  std::optional<std::chrono::milliseconds> next;
+  {
+    std::lock_guard lock(lock_);
+    if (!capture_requested_ || session != capture_session_ ||
+        settle_step_ >= kSettleRefreshDelays.size()) {
+      settle_pending_ = false;
+      return std::nullopt;
+    }
+    const auto now = Clock::now();
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - last_new_frame_);
+    if (elapsed < kSettleRefreshDelays[settle_step_])
+      return kSettleRefreshDelays[settle_step_] - elapsed;
+    // Same conditions as the idle refresh: never offer an image from before a
+    // display, configuration or privacy-filter change.
+    if (stream_running_ && !configuration_in_flight_ && !awaiting_recovery_filter_ &&
+        idle_image_ && applied_filter_revision_ == GetMacPrivacyCaptureState().revision) {
+      image = idle_image_;
+      callback = _on_data;
+      stream_id = current_stream_id_;
+      last_delivery_ = now;
+    }
+    // A late timer skips the refreshes it has already missed.
+    while (settle_step_ < kSettleRefreshDelays.size() &&
+           elapsed >= kSettleRefreshDelays[settle_step_])
+      ++settle_step_;
+    if (settle_step_ < kSettleRefreshDelays.size())
+      next = kSettleRefreshDelays[settle_step_] - elapsed;
+    else
+      settle_pending_ = false;
+  }
+  if (image) DeliverPixelBuffer(callback, stream_id, (__bridge CVPixelBufferRef)image);
+  return next;
 }
 
 void ScreenCapturerSckImpl::StartOrReconfigureCapturer() {
@@ -1252,6 +1323,18 @@ void ScreenCapturerSckImpl::StartOrReconfigureCapturer() {
     std::lock_guard<std::mutex> lock(self->_capturer_lock);
     if (self->_capturer && self->_capturer->CheckCaptureHealth(session))
       [self scheduleHealthCheck:session];
+  });
+}
+- (void)scheduleSettleRefresh:(uint64_t)session after:(std::chrono::milliseconds)delay {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                               static_cast<int64_t>(delay.count()) * NSEC_PER_MSEC),
+                 _completion_queue, ^{
+    std::optional<std::chrono::milliseconds> next;
+    {
+      std::lock_guard<std::mutex> lock(self->_capturer_lock);
+      if (self->_capturer) next = self->_capturer->CheckSettleRefresh(session);
+    }
+    if (next) [self scheduleSettleRefresh:session after:*next];
   });
 }
 - (void)screenParametersChanged:(NSNotification*)notification {
