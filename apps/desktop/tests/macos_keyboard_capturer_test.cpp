@@ -120,9 +120,11 @@ int main() {
   // Caps Lock remapped to Right Control, with Right Control remapped to Right
   // Command, arrives as the Right Command keycode with Control flags. Users
   // rely on it acting as Command on the remote host, press and release alike.
+  // It is reported as Left Command: injected events carry their side, and a
+  // host hotkey bound to Right Command alone must not fire from this key.
   ok &= ExpectFlagsChanged("Remapped Caps Lock down", capturer, forwarded,
                            kVK_RightCommand,
-                           kCGEventFlagMaskControl | kRightCtrl, {{0x5C, true}});
+                           kCGEventFlagMaskControl | kRightCtrl, {{0x5B, true}});
   ok &= ExpectFlagsChanged("Shift while remapped key held", capturer, forwarded,
                            kVK_Shift,
                            kCGEventFlagMaskControl | kRightCtrl |
@@ -132,11 +134,11 @@ int main() {
                            forwarded, kVK_Shift,
                            kCGEventFlagMaskControl | kRightCtrl, {{0xA0, false}});
   ok &= ExpectFlagsChanged("Remapped Caps Lock up", capturer, forwarded,
-                           kVK_RightCommand, 0, {{0x5C, false}});
+                           kVK_RightCommand, 0, {{0x5B, false}});
   // The inferred Control on a letter is the same physical key as the
   // captured remap. It must not give the remote shortcut an extra Control.
   ok &= ExpectFlagsChanged("Remapped key starts a chord", capturer, forwarded,
-                           kVK_RightCommand, kCGEventFlagMaskControl | kRightCtrl, {{0x5C, true}});
+                           kVK_RightCommand, kCGEventFlagMaskControl | kRightCtrl, {{0x5B, true}});
   forwarded.clear();
   capturer.ForwardKey(kVK_ANSI_A, {0x41}, true, 1, kCGEventFlagMaskControl | kRightCtrl);
   capturer.ForwardKey(kVK_ANSI_A, {0x41}, false, 2, kCGEventFlagMaskControl | kRightCtrl);
@@ -145,7 +147,7 @@ int main() {
     ok = false;
   }
   ok &= ExpectFlagsChanged("Remapped chord releases Command", capturer, forwarded,
-                           kVK_RightCommand, 0, {{0x5C, false}});
+                           kVK_RightCommand, 0, {{0x5B, false}});
   // The plain Right Control key keeps reporting itself afterwards.
   ok &= ExpectFlagsChanged("Right Control down after remap", capturer,
                            forwarded, kVK_RightControl,
@@ -164,35 +166,35 @@ int main() {
                            kVK_ANSI_A, 0, {{0xA3, false}, {0x5C, false}});
 
   const CGEventFlags ctrl = kCGEventFlagMaskControl | kRightCtrl;
-  // The remapped key and the real Right Command share one remote key; it stays
-  // down until the last of them is released, in either order.
+  // The remapped key and the real Right Command are separate remote keys,
+  // released in either order.
   ok &= ExpectFlagsChanged("Remapped key down", capturer, forwarded,
-                           kVK_RightCommand, ctrl, {{0x5C, true}});
+                           kVK_RightCommand, ctrl, {{0x5B, true}});
   ok &= ExpectFlagsChanged("Real Right Command joins", capturer, forwarded,
-                           kVK_RightCommand, ctrl | cmd | kRightCmd, {});
+                           kVK_RightCommand, ctrl | cmd | kRightCmd, {{0x5C, true}});
   ok &= ExpectFlagsChanged("Real Right Command up first", capturer, forwarded,
-                           kVK_RightCommand, ctrl, {});
+                           kVK_RightCommand, ctrl, {{0x5C, false}});
   ok &= ExpectFlagsChanged("Remapped key up last", capturer, forwarded,
-                           kVK_RightCommand, 0, {{0x5C, false}});
+                           kVK_RightCommand, 0, {{0x5B, false}});
   ok &= ExpectFlagsChanged("Remapped key down again", capturer, forwarded,
-                           kVK_RightCommand, ctrl, {{0x5C, true}});
+                           kVK_RightCommand, ctrl, {{0x5B, true}});
   ok &= ExpectFlagsChanged("Real Right Command joins again", capturer,
-                           forwarded, kVK_RightCommand, ctrl | cmd | kRightCmd, {});
+                           forwarded, kVK_RightCommand, ctrl | cmd | kRightCmd,
+                           {{0x5C, true}});
   ok &= ExpectFlagsChanged("Remapped key up first", capturer, forwarded,
-                           kVK_RightCommand, cmd | kRightCmd, {});
+                           kVK_RightCommand, cmd | kRightCmd, {{0x5B, false}});
   ok &= ExpectFlagsChanged("Real Right Command up last", capturer, forwarded,
                            kVK_RightCommand, 0, {{0x5C, false}});
 
-  // Another Command already held does not stop the remapped key acting as
-  // Right Command.
+  // With Left Command already held, the remapped key shares its remote key:
+  // the key stays down until the last of them is released.
   ok &= ExpectFlagsChanged("Left Command held", capturer, forwarded,
                            kVK_Command, cmd | kLeftCmd, {{0x5B, true}});
   ok &= ExpectFlagsChanged("Remapped key with Left Command held", capturer,
                            forwarded, kVK_RightCommand,
-                           cmd | kLeftCmd | ctrl, {{0x5C, true}});
+                           cmd | kLeftCmd | ctrl, {});
   ok &= ExpectFlagsChanged("Remapped key up with Left Command held", capturer,
-                           forwarded, kVK_RightCommand, cmd | kLeftCmd,
-                           {{0x5C, false}});
+                           forwarded, kVK_RightCommand, cmd | kLeftCmd, {});
   ok &= ExpectFlagsChanged("Left Command up", capturer, forwarded, kVK_Command,
                            0, {{0x5B, false}});
 
@@ -211,11 +213,11 @@ int main() {
   // A synthetic remapped event without side bits still acts as Command.
   ok &= ExpectFlagsChanged("Bare remapped key down", capturer, forwarded,
                            kVK_RightCommand, kCGEventFlagMaskControl,
-                           {{0x5C, true}});
+                           {{0x5B, true}});
   ok &= ExpectFlagsChanged("Bare remapped key up with Shift held", capturer,
                            forwarded, kVK_RightCommand,
                            kCGEventFlagMaskShift | 0x02,
-                           {{0x5C, false}, {0xA0, true}});
+                           {{0x5B, false}, {0xA0, true}});
   ok &= ExpectFlagsChanged("Shift up after bare remap", capturer, forwarded,
                            kVK_Shift, 0, {{0xA0, false}});
 
@@ -230,16 +232,16 @@ int main() {
     return false;
   };
   ok &= ExpectFlagsChanged("Remapped key down before tap pause", capturer,
-                           forwarded, kVK_RightCommand, ctrl, {{0x5C, true}});
+                           forwarded, kVK_RightCommand, ctrl, {{0x5B, true}});
   ok &= expect_resync("Resync while still held", ctrl, {});
-  ok &= expect_resync("Resync after release during pause", 0, {{0x5C, false}});
+  ok &= expect_resync("Resync after release during pause", 0, {{0x5B, false}});
   ok &= expect_resync("Resync after press during pause", ctrl, {{0xA3, true}});
   ok &= ExpectFlagsChanged("Release after resync press", capturer, forwarded,
                            kVK_RightCommand, 0, {{0xA3, false}});
 
   // Reset drops a previous remap.
   ok &= ExpectFlagsChanged("Remapped key down before reset", capturer,
-                           forwarded, kVK_RightCommand, ctrl, {{0x5C, true}});
+                           forwarded, kVK_RightCommand, ctrl, {{0x5B, true}});
   capturer.ReleaseCapturedKeys(0, 0);
   ok &= ExpectFlagsChanged("Right Control after reset", capturer, forwarded,
                            kVK_RightControl, ctrl, {{0xA3, true}});

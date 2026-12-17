@@ -54,15 +54,18 @@ class MacModifierKeys {
           // macOS modifier remapping can deliver a press whose keycode names
           // a key of another family than its flags, e.g. Caps Lock mapped to
           // Control arrives as the Right Command keycode with Control flags.
-          // The keycode is the key the user expects the remote to receive, so
-          // the press and its later release both use it. Only a lone press
-          // qualifies, and the named key must be up before and after:
-          // otherwise the event moved that key itself.
+          // The keycode's family is the modifier the user expects the remote
+          // to receive, so the press and its later release both use it. Its
+          // side is an artifact of the remap chain: report the left key, so
+          // the host does not trigger right-side-only hotkeys (e.g. a Right
+          // Command dictation toggle) now that injected events carry sides.
+          // Only a lone press qualifies, and the named key must be up before
+          // and after: otherwise the event moved that key itself.
           reported_vk_[i] = Side(i).vk;
           if (pressed_now == bit && (pressed_ & ~next) == 0 && named >= 0 &&
               FamilyOf(named) != FamilyOf(i) &&
               ((pressed_ | next) & (1u << named)) == 0)
-            reported_vk_[i] = Side(named).vk;
+            reported_vk_[i] = Side(FamilyOf(named) * 2).vk;
         }
         edges.items[edges.count++] = {Side(i).key, reported_vk_[i], is_down};
       }
