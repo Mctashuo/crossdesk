@@ -62,10 +62,17 @@ class MacModifierKeys {
           // Only a lone press qualifies, and the named key must be up before
           // and after: otherwise the event moved that key itself.
           reported_vk_[i] = Side(i).vk;
-          if (pressed_now == bit && (pressed_ & ~next) == 0 && named >= 0 &&
-              FamilyOf(named) != FamilyOf(i) &&
-              ((pressed_ | next) & (1u << named)) == 0)
-            reported_vk_[i] = Side(FamilyOf(named) * 2).vk;
+          if (named >= 0 && FamilyOf(named) != FamilyOf(i)) {
+            if (pressed_now == bit && (pressed_ & ~next) == 0 &&
+                ((pressed_ | next) & (1u << named)) == 0)
+              reported_vk_[i] = Side(FamilyOf(named) * 2).vk;
+            else if (((pressed_ ^ next) & (1u << named)) &&
+                     !(pressed_ & FamilyMask(FamilyOf(i))))
+              // The family appeared on another modifier's own edge (e.g. fn
+              // remapped to Command, first seen when Shift goes down), so
+              // its side bits describe the remap: report its left key.
+              reported_vk_[i] = Side(FamilyOf(i) * 2).vk;
+          }
         }
         edges.items[edges.count++] = {Side(i).key, reported_vk_[i], is_down};
       }
@@ -120,6 +127,7 @@ class MacModifierKeys {
     return -1;
   }
   static int FamilyOf(int key_index) { return key_index / 2; }
+  static uint8_t FamilyMask(int family) { return 3u << (2 * family); }
   uint8_t pressed_ = 0;
   // The code each held key was reported with, so its release always matches.
   int reported_vk_[8] = {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C};

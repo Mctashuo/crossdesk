@@ -490,9 +490,14 @@ CGEventRef eventCallback(CGEventTapProxy proxy, CGEventType type,
       keyboard_capturer->ForwardKey(key_code, key, is_key_down, time, flags);
     }
   } else if (type == kCGEventFlagsChanged) {
-    // Fork test builds: modifier edges only, to diagnose remapped keys.
-    LOG_INFO("Modifier flags changed: keycode=0x{:x} flags=0x{:x}",
-             static_cast<unsigned>(key_code), static_cast<unsigned long long>(flags));
+    // Diagnose remapped modifiers: the first edges of a run only, so a
+    // normal session does not keep writing modifier activity to the log.
+    static int modifier_edges_logged = 0;  // tap callbacks share one thread
+    if (modifier_edges_logged < 40) {
+      ++modifier_edges_logged;
+      LOG_INFO("Modifier flags changed: keycode=0x{:x} flags=0x{:x}",
+               static_cast<unsigned>(key_code), static_cast<unsigned long long>(flags));
+    }
     if (key_code == kVK_Function) return event;
 
     if (key_code == kVK_CapsLock) {

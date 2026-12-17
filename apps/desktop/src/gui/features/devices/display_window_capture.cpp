@@ -267,7 +267,8 @@ bool SessionDeviceManager::StartDisplayWindowCapture(
     for (const auto& id : DisplayViewers(key.slot, key.separate_cursor)) {
       if (owner_.UsesHostMirror(id)) continue;
       if (!owner_.DisplayResolutionsReadyForCapture(id) ||
-          !owner_.preview_subscriptions_.ShouldSend(id, std::chrono::steady_clock::now(), wire_stream))
+          !owner_.preview_subscriptions_.ShouldSend(id, std::chrono::steady_clock::now(), wire_stream,
+                                                    ScreenCapturer::delivering_refresh))
         continue;
       owner_.WithController(id, [&](MiniRtcPeerPtr* peer, const std::string& wire) {
         frame.captured_timestamp = MiniRtcGetSystemTimeMicros(peer);

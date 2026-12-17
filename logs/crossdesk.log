@@ -1,3 +1,0 @@
-[2026-12-18 06:08:27.522] [crossdesk] [info] Logger initialized
-[2026-12-18 06:08:27.523] [crossdesk] [info] Build identity: CrossDesk=8840cb4c865aa6979498f55a7874e71982c2b360 (dirty) MiniRTC=878d79241fbcd5ab6431f13b0ad9a54177d66904 (clean)
-[2026-12-18 06:08:27.523] [crossdesk] [warning] [update_checker.cpp:49] Update check failed: simulated network failure

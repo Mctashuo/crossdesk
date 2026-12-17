@@ -276,6 +276,14 @@ int main() {
   ok &= ExpectFlagsChanged("Right Command released after chord", capturer,
                            forwarded, kVK_RightCommand, 0, {{0x5C, false}});
 
+  // The same inferred Command first seen on a Shift edge is Left Command too
+  // (0x02 is the Left Shift side bit).
+  ok &= ExpectFlagsChanged("Shift down beside an inferred Command", capturer,
+                           forwarded, kVK_Shift, kCGEventFlagMaskShift | 0x02 | cmd | kRightCmd,
+                           {{0xA0, true}, {0x5B, true}});
+  ok &= ExpectFlagsChanged("Shift and inferred Command up", capturer, forwarded,
+                           kVK_Shift, 0, {{0xA0, false}, {0x5B, false}});
+
   // Left Command pressed before capture started stays local: its release
   // is not swallowed because the other side is captured. The remote still
   // gets a defensive release for the key, which it never saw pressed.

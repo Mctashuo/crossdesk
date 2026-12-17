@@ -370,7 +370,8 @@ int SessionDeviceManager::InitializeScreenCapturer() {
           if (owner_.UsesHostMirror(remote_id)) continue;
           // Warm/shared capture may already be running for another controller.
           const bool send_frame = owner_.DisplayResolutionsReadyForCapture(remote_id) &&
-              owner_.preview_subscriptions_.ShouldSend(remote_id, now_time, stream_id);
+              owner_.preview_subscriptions_.ShouldSend(remote_id, now_time, stream_id,
+                                                       ScreenCapturer::delivering_refresh);
           if (!send_frame && !request_keyframe) continue;
           auto* output = &frame;
 #ifdef _WIN32

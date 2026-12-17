@@ -97,8 +97,10 @@ public:
     }
     return false;
   }
+  // |refresh| marks a repeat of the last image: it may use an open slot but
+  // never takes the one the next real frame needs.
   bool ShouldSend(const std::string &id, Clock::time_point now = Clock::now(),
-                  const std::string &stream = {}) {
+                  const std::string &stream = {}, bool refresh = false) {
     std::lock_guard lock(mutex_);
     const auto found = states_.find(id);
     if (found == states_.end())
@@ -115,7 +117,8 @@ public:
     auto &next = state.next[stream];
     if (now < next)
       return false;
-    next = now + std::chrono::milliseconds(1000 / state.request.fps);
+    if (!refresh)
+      next = now + std::chrono::milliseconds(1000 / state.request.fps);
     return true;
   }
   void Remove(const std::string &id) {
